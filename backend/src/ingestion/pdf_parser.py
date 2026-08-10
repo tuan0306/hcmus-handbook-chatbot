@@ -1,0 +1,246 @@
+from dataclasses import dataclass
+from typing import List, Dict, Any, Tuple, Optional
+import fitz
+import re
+from collections import Counter
+
+@dataclass
+class RichBlock:
+    text: str
+    page_num: int
+    bbox: Tuple[float,float,float,float]
+    max_font_size: float
+    bold_char_ratio: float # Tỷ lệ ký tự in đậm trên tổng ký tự (0.0 -> 1.0)
+    is_full_bold: bool # True nếu >= 70% ký tự trong block là in đậm
+    first_line_is_bold: bool # True nếu dòng đầu tiên của block in đậm
+    is_uppercase: bool # True nếu toàn bộ text là chữ in hoa
+    lines_data: List[Dict[str,Any]]
+
+    def __post_init__(self):
+        self.text=self.text.strip()
+
+    @property
+    def x0(self):
+        return self.bbox[0]
+    
+    @property
+    def y0(self):
+        return self.bbox[1]
+
+    @property
+    def x1(self):
+        return self.bbox[2]
+
+    @property
+    def y1(self):
+        return self.bbox[3]
+
+    def to_dict(self):
+        return {
+            "text": self.text,
+            "page_num": self.page_num,
+            "bbox": self.bbox,
+            "max_font_size": self.max_font_size,
+            "bold_char_ratio": self.bold_char_ratio,
+            "is_full_bold": self.is_full_bold,
+            "first_line_is_bold": self.first_line_is_bold,
+            "is_uppercase": self.is_uppercase
+        }
+
+    def __repr__(self):
+        snippet = self.text[:30] + "..." if len(self.text) > 30 else self.text
+        bold_tag = "FULL_BOLD" if self.is_full_bold else (f"BOLD:{self.bold_char_ratio:.1f}" if self.bold_char_ratio > 0 else "REGULAR")
+        return f"<Block P.{self.page_num} | Y:{self.y0:.1f} | {bold_tag} | '{snippet}'>"
+
+class PDFParser:
+    def __init__(self,pdf_path):
+        self.pdf_path=pdf_path
+        self.doc=fitz.open(pdf_path)
+        self.header_footer_blacklist=set()
+    
+    def build_header_footer_blacklist(self,threshold_pages=15):
+        line_counter=Counter()
+
+        for page in self.doc:
+            page_height=page.rect.height  
+            text_instances=set()
+            blocks=page.get_text("dict").get("blocks",[])
+
+            for b in blocks:
+                if b.get("type")!=0:
+                    continue
+
+                b_y0=b.get("bbox",[0,0,0,0])[1]
+                b_y1=b.get("bbox",[0,0,0,0])[3]
+
+                is_header_zone=b_y0<=50
+                is_footer_zone=b_y1>=(page_height-50)
+
+                if not (is_header_zone or is_footer_zone):
+                    continue
+
+                lines=b.get("lines",[])
+                for l in lines:
+                    spans=l.get("spans",[])
+                    line_text=""
+                    for s in spans:
+                        line_text+=s.get("text","")
+                    line_text=line_text.strip()
+                    if len(line_text)>=3 and not line_text.isdigit():
+                        text_instances.add(line_text)
+            
+            for line in text_instances:
+                line_counter[line]+=1
+        
+        self.header_footer_blacklist={line for line,count in line_counter.items() if count>=threshold_pages}
+
+        return self.header_footer_blacklist
+
+    def is_skip_page(self,page:fitz.Page,page_num:int):
+        text=page.get_text("text").strip()
+
+        if len(text)<30:
+            return True
+
+        if page_num<=2 and len(text)<150:
+            return True
+
+        blocks=page.get_text("dict").get("blocks",[])
+
+        for b in blocks:
+            if b.get("type")!=0:
+                continue
+
+            lines=b.get("lines",[])
+            for l in lines:
+                spans=l.get("spans",[])
+                line_text=""
+                max_span_font=0
+                for s in spans:
+                    line_text=line_text+" "+s.get("text","")
+                    max_span_font=max(max_span_font,s.get("size",0))
+                line_text=line_text.strip()
+                
+                if "MỤC LỤC" in line_text.upper() and max_span_font>=14:
+                    return True
+
+        return False
+
+    def extract_rich_blocks_from_page(self,page:fitz.Page,page_num,apply_column_sort=False):
+        page_dict=page.get_text("dict")
+        page_width=page.rect.width
+        raw_blocks=page_dict.get("blocks",[])
+        extracted_blocks=[]
+
+        for b in raw_blocks:
+            if b.get("type")!=0:
+                continue
+
+            block_text_parts=[]
+            max_font_size=0.0
+            total_block_chars=0.0
+            bold_block_chars=0.0
+            lines_data=[]
+
+            lines=b.get("lines",[])
+            for l in lines:
+                spans=l.get("spans",[])
+                line_text_parts = []
+                line_total_chars = 0
+                line_bold_chars = 0
+                line_max_font = 0.0
+
+                for s in spans:
+                    span_text=s.get("text","")
+                    if not span_text:
+                        continue
+
+                    font_size=round(s.get("size", 0.0), 1)
+                    line_max_font=max(font_size,line_max_font)
+                    max_font_size=max(max_font_size,font_size)
+
+                    font_flags=s.get("flags",0)
+                    font_name=str(s.get("font","")).lower()
+                    is_span_bold=bool(
+                        (font_flags & 16) or ("bold" in font_name) or
+                        (font_name.endswith("-b")) or (font_name.endswith("-bold"))
+                    )
+
+                    span_char_count=len(span_text.strip())
+                    line_total_chars+=span_char_count
+                    if is_span_bold:
+                        line_bold_chars+=span_char_count
+                    
+                    line_text_parts.append(span_text)
+                
+                line_full_text="".join(line_text_parts).strip()
+
+                # Bỏ qua nếu dòng này nằm trong blacklist Header/Footer
+                if line_full_text in self.header_footer_blacklist:
+                    continue
+
+                if line_full_text:
+                    block_text_parts.append(line_full_text)
+                    total_block_chars+=line_total_chars
+                    bold_block_chars+=line_bold_chars
+
+                    line_is_bold=(line_bold_chars/line_total_chars>=0.7) if line_total_chars>0 else False
+
+                    lines_data.append({
+                        "text":line_full_text,
+                        "max_font_size":line_max_font,
+                        "is_bold":line_is_bold,
+                        "bold_char_ratio":round(line_bold_chars / line_total_chars, 2) if line_total_chars > 0 else 0.0
+                    })
+            
+            full_block_text="\n".join(block_text_parts).strip()
+            if not full_block_text:
+                continue
+
+            bold_char_ratio=round(bold_block_chars/total_block_chars,2) if total_block_chars>0 else 0.0
+            is_full_bold=bold_char_ratio>=0.7
+            first_line_is_bold=lines_data[0]["is_bold"] if lines_data else False
+
+            rich_block=RichBlock(
+                text=full_block_text,
+                page_num=page_num,
+                bbox=tuple(b.get("bbox",(0,0,0,0))),
+                max_font_size=max_font_size,
+                bold_char_ratio=bold_char_ratio,
+                is_full_bold=is_full_bold,
+                first_line_is_bold=first_line_is_bold,
+                is_uppercase=full_block_text.isupper(),
+                lines_data=lines_data
+            )
+
+            extracted_blocks.append(rich_block)
+        
+        if apply_column_sort:
+            return self._column_wise_y_sort(extracted_blocks,page_width)
+        
+        return sorted(extracted_blocks,key=lambda block: block.y0)
+
+    def _column_wise_y_sort(self, blocks: List[RichBlock], page_width: float):
+        x_mid=page_width/2.0
+        left_column=[]
+        right_column=[]
+        header_blocks=[]
+        footer_blocks=[]
+
+        for block in blocks:
+            if block.x0<x_mid<block.x1:
+                if block.y0<150:
+                    header_blocks.append(block)
+                else:
+                    footer_blocks.append(block)
+            elif block.x1<=x_mid+20:
+                left_column.append(block)
+            else:
+                right_column.append(block)
+        
+        header_blocks.sort(key=lambda b: b.y0)
+        left_column.sort(key=lambda b: b.y0)
+        right_column.sort(key=lambda b: b.y0)
+        footer_blocks.sort(key=lambda b: b.y0)
+
+        return header_blocks+left_column+right_column+footer_blocks
