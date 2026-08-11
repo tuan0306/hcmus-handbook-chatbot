@@ -46,12 +46,12 @@ def test_pdf_parser():
                 print(f"        Max Font: {b.max_font_size}pt | Bold Ratio: {b.bold_char_ratio} | Full Bold: {b.is_full_bold} | First Line Bold: {b.first_line_is_bold}")
 
     print(f"\n[TEST 5] Kiểm tra Column-Wise Y-Sorting trên Phần Giới thiệu:")
-    intro_page_num=14
+    intro_page_num=15
     if intro_page_num<=total_pages:
         intro_page=parser.doc[intro_page_num-1]
         sorted_blocks=parser.extract_rich_blocks_from_page(intro_page,intro_page_num,apply_column_sort=True)
         print(f"  -> Trang {intro_page_num} sau khi phân cột có {len(sorted_blocks)} khối:")
-        for b in sorted_blocks[:4]:
+        for b in sorted_blocks:
             print(f"     {b} (Bbox X0: {b.x0:.1f}, X1: {b.x1:.1f})")
             print(f"        Max Font: {b.max_font_size}pt | Bold Ratio: {b.bold_char_ratio} | Full Bold: {b.is_full_bold} | First Line Bold: {b.first_line_is_bold}")
 
