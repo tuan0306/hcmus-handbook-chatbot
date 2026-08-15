@@ -35,37 +35,32 @@ def test_unit_zone_detector():
     b_pol_1 = create_mock_block("QUY CHẾ ĐÀO TẠO TRÌNH ĐỘ ĐẠI HỌC", font_size=16.0, is_full_bold=True)
     b_pol_2 = create_mock_block("QUY ĐỊNH ĐÁNH GIÁ KẾT QUẢ RÈN LUYỆN", font_size=14.0, is_full_bold=True)
     b_pol_3 = create_mock_block("NỘI QUY CƠ QUAN", font_size=14.0, is_full_bold=True)
+    b_pol_4 = create_mock_block("PHỤ LỤC: MỘT SỐ NỘI DUNG VI PHẠM", font_size=14.0, is_full_bold=True)
     b_body = create_mock_block("Theo quy định tại Điều 15, sinh viên vi phạm sẽ bị cảnh báo học vụ.", font_size=9.0, is_full_bold=False)
     assert detector.is_policy_trigger(b_pol_1) is True, "Không bắt được Quy chế Đào tạo!"
     assert detector.is_policy_trigger(b_pol_2) is True, "Không bắt được Quy định Rèn luyện!"
     assert detector.is_policy_trigger(b_pol_3) is True, "Không bắt được Nội quy cơ quan!"
+    assert detector.is_policy_trigger(b_pol_3) is True, "Không bắt được Phụ lục!"
     assert detector.is_policy_trigger(b_body) is False, "Bắt nhầm text thân bài thành Tiêu đề!"
-    print("  -> PASS: Bắt trúng toàn bộ Tiêu đề Quy chế/Nội quy và từ chối chính xác văn bản thường!")
-
-    # 2. Test Appendix Trigger (Phụ lục Bảng biểu)
-    print("\n[TEST 1.2] Kiểm tra Appendix Trigger:")
-    b_app_1 = create_mock_block("PHỤ LỤC I: CHUẨN ĐẦU RA NGOẠI NGỮ", font_size=14.0, is_full_bold=True)
-    b_app_body = create_mock_block("Sinh viên nộp chứng chỉ theo phụ lục I trước ngày 15/12.", font_size=9.0, is_full_bold=False)
-    assert detector.is_appendix_trigger(b_app_1) is True, "Không bắt được Phụ lục I!"
-    assert detector.is_appendix_trigger(b_app_body) is False, "Bắt nhầm câu văn nhắc tới phụ lục!"
-    print("  -> PASS: Phân biệt chính xác Tiêu đề Phụ lục vs Đoạn văn nhắc tới phụ lục!")
+    print("  -> PASS: Bắt trúng toàn bộ Tiêu đề Quy chế/Nội quy/Phụ lục và từ chối chính xác văn bản thường!")
     
-    # 3. Test Cỗ máy Chuyển Vùng Thời Gian Thực & Cờ zone_changed
-    print("\n[TEST 1.3] Kiểm tra luồng chuyển vùng thời gian thực:")
+    # 2. Test Cỗ máy Chuyển Vùng Thời Gian Thực & Cờ zone_changed
+    print("\n[TEST 1.2] Kiểm tra luồng chuyển vùng thời gian thực:")
     detector.reset()
-    assert detector.current_zone == ZoneType.INTRO_ZONE
+    assert detector.current_zone == ZoneType.INTRO_ZONE, "Lỗi khởi tạo"
+    
     # Lần 1: Gặp Quy chế Đào tạo -> Chuyển sang POLICY_ZONE và zone_changed = True
     zone, changed = detector.update_zone(b_pol_1)
     assert zone == ZoneType.POLICY_ZONE and changed is True, "Lỗi chuyển sang POLICY_ZONE!"
+    
     # Lần 2: Đọc tiếp body text trong Quy chế -> Vẫn ở POLICY_ZONE nhưng zone_changed = False
     zone, changed = detector.update_zone(b_body)
     assert zone == ZoneType.POLICY_ZONE and changed is False, "Cờ zone_changed bị bật sai khi đọc body text!"
-    # Lần 3: Gặp Phụ lục Bảng biểu -> Chuyển sang APPENDIX_ZONE và zone_changed = True
-    zone, changed = detector.update_zone(b_app_1)
-    assert zone == ZoneType.APPENDIX_ZONE and changed is True, "Lỗi chuyển sang APPENDIX_ZONE!"
-    # Lần 4: Gặp Quy định mới tiếp theo -> Quay lại POLICY_ZONE và zone_changed = True
-    zone, changed = detector.update_zone(b_pol_2)
-    assert zone == ZoneType.POLICY_ZONE and changed is True, "Lỗi chuyển lại POLICY_ZONE từ Phụ lục!"
+    
+    # Lần 3: Đọc sang Phụ lục tiếp theo -> Vẫn duy trì POLICY_ZONE và cờ changed = False
+    zone, changed = detector.update_zone(b_pol_4)
+    assert zone == ZoneType.POLICY_ZONE and changed is False, "Cờ zone_changed bị bật sai khi đọc phục lục! "
+    
     print("  -> PASS: Luồng chuyển vùng và cờ sự kiện zone_changed hoạt động hoàn hảo")
 
 def test_integration_on_real_pdf():
@@ -79,7 +74,7 @@ def test_integration_on_real_pdf():
     print(f"Quét 179 trang của {pdf_path.name} để phát hiện ranh giới Zone...")
 
     transitions_log = []
-    zone_stats = {ZoneType.INTRO_ZONE: 0, ZoneType.POLICY_ZONE: 0, ZoneType.APPENDIX_ZONE: 0}
+    zone_stats = {ZoneType.INTRO_ZONE: 0, ZoneType.POLICY_ZONE: 0}
 
     for page_idx,page in enumerate(parser.doc):
         page_num=page_idx+1

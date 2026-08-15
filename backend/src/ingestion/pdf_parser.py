@@ -99,7 +99,7 @@ class PDFParser:
     def is_skip_page(self,page:fitz.Page,page_num:int):
         text=page.get_text("text").strip()
 
-        if len(text)<30:
+        if len(text)<50:
             return True
 
         if page_num<=2 and len(text)<150:
