@@ -1,0 +1,207 @@
+from pathlib import Path
+import sys
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+from src.ingestion.pdf_parser import RichBlock, PDFParser
+from src.ingestion.zone_detector import ZoneDetector, ZoneType
+from src.ingestion.state_machine import AdaptiveStateMachine, DocumentState
+
+def create_mock_block(
+    text: str,
+    font_size: float = 12.0,
+    is_full_bold: bool = False,
+    is_first_bold: bool = False,
+    y0: float = 100.0,
+    y1: float = 120.0,
+    page_num: int = 1
+):
+    return RichBlock(
+        text=text,
+        page_num=page_num,
+        bbox=(50.0, y0, 500.0, y1),
+        max_font_size=font_size,
+        bold_char_ratio=1.0 if is_full_bold else 0.0,
+        is_full_bold=is_full_bold,
+        first_line_is_bold=is_first_bold or is_full_bold,
+        is_uppercase=text.isupper(),
+        lines_data=[{
+            "text": text,
+            "max_font_size": font_size,
+            "is_bold": is_full_bold,
+            "bold_char_ratio": 1.0 if is_full_bold else 0.0
+        }]
+    )
+
+def test_unit_state_machine():
+    print("\nPHẦN 1: UNIT TEST ADAPTIVE STATE MACHINE")
+    sm = AdaptiveStateMachine()
+    
+    # 1. Test Bắt Đơn Vị trong VÙNG INTRO
+    print("\n[TEST 1.1] Kiểm tra Bắt Thực thể Đơn vị trong INTRO_ZONE (Khoa / Phòng ban):")
+    b_intro_entity = create_mock_block("KHOA CÔNG NGHỆ THÔNG TIN", font_size=24.0, is_full_bold=True, page_num=16)
+    b_intro_body = create_mock_block("Văn phòng khoa đặt tại Tòa nhà I, Cơ sở 1 Nguyễn Văn Cừ.", font_size=10.0, is_full_bold=False, page_num=16)
+    sm.process_block(b_intro_entity, ZoneType.INTRO_ZONE)
+    state, body, prefix_intro = sm.process_block(b_intro_body, ZoneType.INTRO_ZONE)
+    assert state.doc_title == "SỔ TAY SINH VIÊN HCMUS", f"Lỗi doc_title Intro: '{state.doc_title}'"
+    assert state.article == "KHOA CÔNG NGHỆ THÔNG TIN", f"Lỗi bắt thực thể Khoa trong Intro: '{state.article}'"
+    assert prefix_intro == "[SỔ TAY SINH VIÊN HCMUS - KHOA CÔNG NGHỆ THÔNG TIN]", f"Lỗi Header Intro: '{prefix_intro}'"
+    print(f"  -> PASS Bắt Thực thể Intro: {state.article}")
+    print(f"  -> PASS Header Intro: {prefix_intro}")
+    
+    # 2. Test Nối Dòng Tiêu Đề Chương (Chương I + NHỮNG QUY ĐỊNH CHUNG)
+    print("\n[TEST 1.2] Kiểm tra Nối Dòng Tiêu Đề Chương ('Chương I' + 'NHỮNG QUY ĐỊNH CHUNG'):")
+    b_doc = create_mock_block("QUY CHẾ ĐÀO TẠO TRÌNH ĐỘ ĐẠI HỌC", font_size=16.0, is_full_bold=True)
+    b_chap_l1 = create_mock_block("Chương I", font_size=13.0, is_full_bold=True, y0=50.0, y1=70.0)
+    b_chap_l2 = create_mock_block("NHỮNG QUY ĐỊNH CHUNG", font_size=13.0, is_full_bold=True, y0=80.0, y1=100.0)
+    b_art = create_mock_block("Điều 1. Phạm vi điều chỉnh và đối tượng áp dụng", font_size=12.0, is_full_bold=True)
+    b_clause = create_mock_block("1. Quy chế này quy định việc đào tạo...", font_size=10.0, is_full_bold=False)
+    sm.process_block(b_doc, ZoneType.POLICY_ZONE)
+    sm.process_block(b_chap_l1, ZoneType.POLICY_ZONE)
+    _, body_chap, _ = sm.process_block(b_chap_l2, ZoneType.POLICY_ZONE)
+    sm.process_block(b_art, ZoneType.POLICY_ZONE)
+    state, _, prefix_chap = sm.process_block(b_clause, ZoneType.POLICY_ZONE)
+    assert state.chapter == "Chương I: NHỮNG QUY ĐỊNH CHUNG", f"Lỗi nối dòng Chương: Nhận được '{state.chapter}'"
+    assert body_chap == "", f"Lỗi: Tên chương dòng 2 bị rơi xuống làm body text: '{body_chap}'"
+    assert prefix_chap == "[QUY CHẾ ĐÀO TẠO TRÌNH ĐỘ ĐẠI HỌC - Chương I: NHỮNG QUY ĐỊNH CHUNG - Điều 1: Phạm vi điều chỉnh và đối tượng áp dụng - 1.]", f"Lỗi Header Prefix: '{prefix_chap}'"
+    print(f"  -> PASS Nối Dòng Chương: {state.chapter}")
+    print(f"  -> PASS Header Prefix: {prefix_chap}")
+    
+    # 3. Test Bóc Tách Inline Clause trong Tiêu Đề ĐIỀU
+    print("\n[TEST 1.3] Kiểm tra Bóc tách Inline Clause trong Tiêu đề Điều:")
+    b_inline_art = create_mock_block(
+        "Điều 15. Thi kết thúc học phần. 1. Mỗi học phần được tổ chức một kỳ thi chính.",
+        font_size=12.0,
+        is_first_bold=True
+    )
+    state, body_art, prefix_art = sm.process_block(b_inline_art, ZoneType.POLICY_ZONE)
+    assert state.article == "Điều 15: Thi kết thúc học phần", f"Lỗi tách inline Điều: Nhận được '{state.article}'"
+    assert state.clause == "1.", f"Lỗi tách Khoản inline: Nhận được '{state.clause}'"
+    assert "Mỗi học phần được tổ chức" in body_art, f"Lỗi mất nội dung thân bài: '{body_art}'"
+    print(f"  -> PASS Inline Article: article='{state.article}', clause='{state.clause}'")
+    print(f"  -> PASS Header Inline Article: {prefix_art}")
+    
+    # 4. Test Bóc Tách Inline Clause & Point trên CÙNG 1 DÒNG
+    print("\n[TEST 1.4] Kiểm tra Bóc tách Inline Cả Điều + Khoản 1 + Điểm a trên cùng 1 dòng:")
+    b_inline_all = create_mock_block(
+        "Điều 8. Xử lý kỷ luật. 1. a) Sinh viên mang tài liệu vào phòng thi bị đình chỉ.",
+        font_size=12.0,
+        is_first_bold=True
+    )
+    state, body_all, prefix_all = sm.process_block(b_inline_all, ZoneType.POLICY_ZONE)
+    assert state.article == "Điều 8: Xử lý kỷ luật", f"Lỗi tách Điều: '{state.article}'"
+    assert state.clause == "1.", f"Lỗi tách Khoản: '{state.clause}'"
+    assert state.point == "a)", f"Lỗi tách Điểm: '{state.point}'"
+    assert prefix_all == "[QUY CHẾ ĐÀO TẠO TRÌNH ĐỘ ĐẠI HỌC - Chương I: NHỮNG QUY ĐỊNH CHUNG - Điều 8: Xử lý kỷ luật - 1. - a)]", f"Lỗi Header All: '{prefix_all}'"
+    print(f"  -> PASS Inline 3 Cấp (Điều -> 1. -> a)): {prefix_all}")
+    
+    # 5. Test Bóc Tách Inline Clause trong Tiêu Đề MỤC LA MÃ
+    print("\n[TEST 1.5] Kiểm tra Bóc tách Inline Clause trong Mục La Mã (I., II.):")
+    b_doc_nq = create_mock_block("NỘI QUY CƠ QUAN", font_size=15.0, is_full_bold=True)
+    b_inline_roman = create_mock_block(
+        "I. ĐỐI TƯỢNG ÁP DỤNG. 1. Cá nhân đang làm việc tại Trường ĐH KHTN.",
+        font_size=12.0,
+        is_full_bold=True
+    )
+    sm.process_block(b_doc_nq, ZoneType.POLICY_ZONE)
+    state, body_roman, prefix_roman = sm.process_block(b_inline_roman, ZoneType.POLICY_ZONE)
+    assert state.article == "I. ĐỐI TƯỢNG ÁP DỤNG", f"Lỗi tách inline Mục La Mã: Nhận được '{state.article}'"
+    assert state.clause == "1.", f"Lỗi tách Khoản inline trong La Mã: Nhận được '{state.clause}'"
+    assert prefix_roman == "[NỘI QUY CƠ QUAN - I. ĐỐI TƯỢNG ÁP DỤNG - 1.]", f"Lỗi Header La Mã: '{prefix_roman}'"
+    print(f"  -> PASS Inline Roman Section: article='{state.article}', clause='{state.clause}'")
+    print(f"  -> PASS Header La Mã Inline: {prefix_roman}")
+    
+    # 6. Test Phụ Lục
+    print("\n[TEST 1.6] Kiểm tra Phụ Lục Đa Tầng (Tiêu đề Phụ lục -> 1. Nguyên tắc chung):")
+    b_app_title = create_mock_block("PHỤ LỤC: MỘT SỐ NỘI DUNG VI PHẠM VÀ KHUNG XỬ LÝ KỶ LUẬT", font_size=14.0, is_full_bold=True)
+    b_app_sec1 = create_mock_block("1. Nguyên tắc chung", font_size=12.0, is_full_bold=True)
+    b_app_text = create_mock_block("Hình thức xử lý kỷ luật bao gồm: Khiển trách, cảnh cáo, buộc thôi học.", font_size=10.0, is_full_bold=False)
+    sm.process_block(b_app_title, ZoneType.POLICY_ZONE)
+    sm.process_block(b_app_sec1, ZoneType.POLICY_ZONE)
+    state, _, prefix_app = sm.process_block(b_app_text, ZoneType.POLICY_ZONE)
+    assert "PHỤ LỤC" in str(state.doc_title), f"Lỗi doc_title Phụ lục: '{state.doc_title}'"
+    assert state.clause == "1. Nguyên tắc chung", f"Lỗi clause Phụ lục: '{state.clause}'"
+    assert prefix_app == "[PHỤ LỤC: MỘT SỐ NỘI DUNG VI PHẠM VÀ KHUNG XỬ LÝ KỶ LUẬT - 1. Nguyên tắc chung]", f"Lỗi Header Phụ lục: '{prefix_app}'"
+    print(f"  -> PASS Header Phụ Lục: {prefix_app}")
+
+def test_integration_state_machine_on_real_pdf():
+    print("\nPHẦN 2: INTEGRATION TEST STATE MACHINE TRÊN PDF THẬT ===")
+
+    pdf_path = BACKEND_DIR.parent / "data" / "raw" / "STSV2025_ONLINE.pdf"
+
+    parser=PDFParser(pdf_path)
+    detector=ZoneDetector()
+    sm=AdaptiveStateMachine()
+
+    sample_headers=[]
+    intro_entities = set()
+    intro_sample_headers = []
+    
+    total_policy_blocks = 0
+    blocks_with_doc = 0
+    blocks_with_chapter = 0
+    blocks_with_clause = 0
+    blocks_with_point = 0
+    blocks_with_article = 0
+
+    for page_idx,page in enumerate(parser.doc):
+        page_num=page_idx+1
+
+        if parser.is_skip_page(page,page_num):
+            continue
+
+        is_intro=(detector.current_zone==ZoneType.INTRO_ZONE)
+        blocks=parser.extract_rich_blocks_from_page(page,page_num,apply_column_sort=is_intro)
+
+        for b in blocks:
+            current_zone,_=detector.update_zone(b)
+            state,body,prefix=sm.process_block(b,current_zone)
+
+            if current_zone==ZoneType.INTRO_ZONE:
+                if state.article:
+                    intro_entities.add(state.article)
+                if body and prefix and len(intro_sample_headers) < 15 and prefix not in intro_sample_headers:
+                    intro_sample_headers.append(prefix)
+            
+            else:
+                total_policy_blocks+=1
+                if state.doc_title:
+                    blocks_with_doc += 1
+                if state.chapter:
+                    blocks_with_chapter += 1
+                if state.article:
+                    blocks_with_article += 1
+                if state.clause:
+                    blocks_with_clause += 1
+                if state.point:
+                    blocks_with_point += 1
+                
+                if body and prefix and len(sample_headers)<20 and prefix not in sample_headers:
+                    sample_headers.append(prefix)
+    
+    print(f"-> Thống kê vùng INTRO_ZONE: Nhận diện được {len(intro_entities)} Khoa/Phòng ban!")
+    print(f"->               INTRO_ZONE: Nhận diện được {(intro_entities)}")
+    print(f"-> Thống kê vùng POLICY_ZONE ({total_policy_blocks} blocks):")
+    print(f"  - Khối có Doc Title: {blocks_with_doc / total_policy_blocks * 100:.1f}% ({blocks_with_doc}/{total_policy_blocks})")
+    print(f"  - Khối có Chapter: {blocks_with_chapter} blocks")
+    print(f"  - Khối có Article / Mục La Mã: {blocks_with_article / total_policy_blocks * 100:.1f}% ({blocks_with_article}/{total_policy_blocks})")
+    print(f"  - Khối có Khoản (Clause): {blocks_with_clause} blocks")
+    print(f"  - Khối có Điểm (Point): {blocks_with_point} blocks")
+    
+    print("\n-> MẪU HEADER TRÍCH XUẤT TỪ VÙNG INTRO_ZONE:")
+    for header in intro_sample_headers:
+        print(f"  * {header}")
+
+    print("\n-> MẪU HEADER TRÍCH XUẤT TỪ VÙNG POLICY_ZONE:")
+    for header in sample_headers:
+        print(f"  * {header}")
+    assert len(intro_entities) >= 15, f"Lỗi: Số lượng thực thể Intro nhận diện quá ít ({len(intro_entities)})"
+    assert blocks_with_doc / total_policy_blocks > 0.95, (
+        f"Lỗi: Tỷ lệ mất Doc Title vượt quá 5%! Thực tế: {blocks_with_doc}/{total_policy_blocks} "
+        f"({blocks_with_doc / total_policy_blocks * 100:.1f}%)"
+    )
+    print("\nẤT CẢ TEST ADAPTIVE STATE MACHINE ĐÃ PASS HOÀN HẢO! <<<")
+    
+if __name__ == "__main__":
+    test_unit_state_machine()
+    test_integration_state_machine_on_real_pdf()
