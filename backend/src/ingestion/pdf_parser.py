@@ -220,27 +220,171 @@ class PDFParser:
         
         return sorted(extracted_blocks,key=lambda block: block.y0)
 
-    def _column_wise_y_sort(self, blocks: List[RichBlock], page_width: float):
-        x_mid=page_width/2.0
-        left_column=[]
-        right_column=[]
-        header_blocks=[]
-        footer_blocks=[]
+    def _column_wise_y_sort(self,blocks: List[RichBlock],page_width: float):
+        if not blocks:
+            return []
 
-        for block in blocks:
-            if block.x0<x_mid<block.x1:
-                if block.y0<150:
-                    header_blocks.append(block)
+        x_mid = page_width / 2.0
+        center_margin = max(20.0, page_width * 0.04)
+        top_header_limit = 150.0
+
+        sorted_by_y = sorted(
+            blocks,
+            key=lambda block: (block.y0, block.x0)
+        )
+
+        max_page_content_y = max(block.y1 for block in blocks)
+
+        def block_width(block: RichBlock):
+            return max(0.0, block.x1 - block.x0)
+
+        def block_center_x(block: RichBlock):
+            return (block.x0 + block.x1) / 2.0
+
+        def crosses_center(block: RichBlock):
+            return block.x0 < x_mid < block.x1
+
+        def strongly_crosses_center(block: RichBlock):
+            return (
+                block.x0 <= x_mid - center_margin
+                and block.x1 >= x_mid + center_margin
+            )
+
+        def has_heading_style(block: RichBlock):
+            return (
+                block.is_full_bold
+                or block.first_line_is_bold
+                or block.max_font_size >= 13.5
+            )
+
+        def is_top_header(block: RichBlock):
+            return (
+                block.y0 <= top_header_limit
+                and crosses_center(block)
+                and has_heading_style(block)
+            )
+
+        def is_full_width_divider(block: RichBlock):
+            width_ratio = block_width(block) / page_width
+
+            strong_center_divider = (
+                strongly_crosses_center(block)
+                and (
+                    has_heading_style(block)
+                    or width_ratio >= 0.60
+                )
+            )
+
+            centered_heading = (
+                crosses_center(block)
+                and has_heading_style(block)
+                and width_ratio >= 0.25
+            )
+
+            return strong_center_divider or centered_heading
+
+        def is_footer(block: RichBlock) -> bool:
+            distance_from_bottom = max_page_content_y - block.y1
+            center_distance = abs(block_center_x(block) - x_mid)
+
+            text = block.text.strip()
+            is_short_text = len(text) <= 30
+            is_centered = center_distance <= page_width * 0.15
+            is_near_bottom = distance_from_bottom <= 15.0
+
+            return is_short_text and is_centered and is_near_bottom
+
+        def sort_subband(subband: List[RichBlock]):
+            if not subband:
+                return []
+
+            if len(subband) == 1:
+                return subband
+            
+            left_blocks=[b for b in subband if block_center_x(b)<x_mid]
+            right_blocks=[b for b in subband if block_center_x(b)>=x_mid]
+
+            if not left_blocks or not right_blocks:
+                return sorted(subband,key=lambda b: (b.y0,b.y1))
+            
+            def has_y_overlap(b1: RichBlock, b2: RichBlock):
+                return min(b1.y1,b2.y1)>max(b1.y0,b2.y0)+2
+
+            has_parallel_columns=any(
+                has_y_overlap(l,r)
+                for l in left_blocks
+                for r in right_blocks
+            )
+
+            if not has_parallel_columns:
+                return sorted(subband,key=lambda b: (b.y0,b.x0))
+
+            sorted_subband=sorted(subband,key=lambda b: (b.y0,b.x0))
+            micro_bands: List[List[RichBlock]]=[]
+            curr_band: List[RichBlock]=[sorted_subband[0]]
+            curr_max_y1=sorted_subband[0].y1
+
+            for b in sorted_subband[1:]:
+                if b.y0<curr_max_y1-2.0:
+                    curr_band.append(b)
+                    curr_max_y1=max(curr_max_y1,b.y1)
                 else:
-                    footer_blocks.append(block)
-            elif block.x1<=x_mid+20:
-                left_column.append(block)
-            else:
-                right_column.append(block)
-        
-        header_blocks.sort(key=lambda b: b.y0)
-        left_column.sort(key=lambda b: b.y0)
-        right_column.sort(key=lambda b: b.y0)
-        footer_blocks.sort(key=lambda b: b.y0)
+                    micro_bands.append(curr_band)
+                    curr_band=[b]
+                    curr_max_y1=b.y1
+            
+            micro_bands.append(curr_band)
 
-        return header_blocks+left_column+right_column+footer_blocks
+            res=[]
+            for band in micro_bands:
+                b_left=[b for b in band if block_center_x(b)<x_mid]
+                b_right=[b for b in band if block_center_x(b)>=x_mid]
+
+                if b_left and b_right and any(has_y_overlap(l,r) for l in b_left for r in b_right):
+                    b_left.sort(key=lambda b: (b.y0,b.x0))
+                    b_right.sort(key=lambda b: (b.y0,b.x0))
+                    res.extend(b_left+b_right)
+                else:
+                    res.extend(sorted(band,key=lambda b: (b.y0,b.x0)))
+            
+            return res
+        headers: List[RichBlock] = []
+        footers: List[RichBlock] = []
+        content_blocks: List[RichBlock] = []
+
+        # Tách header/footer trước.
+        for block in sorted_by_y:
+            if is_footer(block):
+                footers.append(block)
+            elif is_top_header(block):
+                headers.append(block)
+            else:
+                content_blocks.append(block)
+
+        headers.sort(key=lambda block: (block.y0, block.x0))
+        footers.sort(key=lambda block: (block.y0, block.x0))
+
+        result: List[RichBlock] = []
+        result.extend(headers)
+
+        current_subband: List[RichBlock] = []
+
+        def flush_subband() -> None:
+            if not current_subband:
+                return
+
+            result.extend(sort_subband(current_subband))
+            current_subband.clear()
+
+        # Divider giữa trang chia nội dung thành các sub-band độc lập.
+        for block in content_blocks:
+            if is_full_width_divider(block):
+                flush_subband()
+                result.append(block)
+            else:
+                current_subband.append(block)
+
+        flush_subband()
+        result.extend(footers)
+
+        return result

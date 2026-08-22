@@ -15,7 +15,7 @@ class ZoneDetector:
 
     def __init__(self):
         self.current_zone=ZoneType.INTRO_ZONE
-        self.last_transition_page=1
+        self.last_transition_page:Optional[int]=None
 
     def is_policy_trigger(self,block:RichBlock):
         text_clean = block.text.strip()
@@ -24,8 +24,12 @@ class ZoneDetector:
 
         first_line=block.lines_data[0]["text"] if block.lines_data else block.text
 
-        has_policy_keyword=bool(self.POLICY_PATTERN.search(first_line.strip()))
-        is_heading_style=(block.max_font_size>=13.5) or (block.is_full_bold and block.max_font_size>=11.0) or (block.is_uppercase and block.is_full_bold)
+        has_policy_keyword = bool(self.POLICY_PATTERN.search(first_line.strip()))
+        is_heading_style = (
+            (block.max_font_size >= 13.5)
+            or (block.is_full_bold and block.max_font_size >= 11.0)
+            or (block.is_uppercase and block.is_full_bold and block.max_font_size >= 11.0)
+        )
 
         return has_policy_keyword and is_heading_style
         
@@ -41,5 +45,6 @@ class ZoneDetector:
 
     def reset(self):
         self.current_zone = ZoneType.INTRO_ZONE
-        self.last_transition_page = 1
+        self.last_transition_page = None
+
     

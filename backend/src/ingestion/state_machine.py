@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 from typing import Optional, Dict, Any, Tuple
 from src.ingestion.pdf_parser import RichBlock
@@ -64,9 +64,9 @@ class AdaptiveStateMachine:
         re.IGNORECASE | re.UNICODE
     )
 
-    ROMAN_SECTION_PATTERN=re.compile(
-        r"^((?:I|II|III|IV|V|VI|VII|VIII|IX|X)[\.\)])\s*(.*)$",
-        re.UNICODE
+    ROMAN_SECTION_PATTERN = re.compile(
+        r"^((?:I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|XVI|XVII|XVIII|XIX|XX)[\.\)])\s*(.*)$",
+        re.IGNORECASE | re.UNICODE
     )
 
     CLAUSE_PATTERN=re.compile(
@@ -74,13 +74,14 @@ class AdaptiveStateMachine:
         re.IGNORECASE | re.UNICODE
     )
 
-    POINT_PATTERN=re.compile(
-        r"^([a-z]\))\s*(.*)$",
-        re.UNICODE
+    POINT_PATTERN = re.compile(
+        r"^([a-zđ]\))\s*(.*)$",
+        re.IGNORECASE | re.UNICODE
     )
 
-    INLINE_CLAUSE_PATTERN=re.compile(
-        r"[\.\:\-]\s+(\d+[\.\)]|Khoản\s+\d+)\s+"
+    INLINE_CLAUSE_PATTERN = re.compile(
+        r"[\.\:\-]\s+(\d+[\.\)]|Khoản\s+\d+)\s+",
+        re.IGNORECASE
     )
 
     ENTITY_HEADER_PATTERN = re.compile(
@@ -88,27 +89,40 @@ class AdaptiveStateMachine:
         re.IGNORECASE | re.UNICODE
     )
 
-
     def __init__(self):
         self.state=DocumentState()
-         # Theo dõi nối dòng Tiêu đề Văn bản
+        # Theo dõi nối dòng Tiêu đề Văn bản
         self.last_title_y1=-1.0
         self.last_title_page=-1
         # Theo dõi nối dòng Tiêu đề Chương
-        self.last_chapter_y1=-1.0
-        self.last_chapter_page=-1
+        self.last_chapter_y1 = -1.0
+        self.last_chapter_page = -1
+
+    def reset_trackers(self):
+        self.last_title_y1 = -1.0
+        self.last_title_page = -1
+        self.last_chapter_y1 = -1.0
+        self.last_chapter_page = -1
 
     def clean_text(self,text):
         return " ".join(text.strip().split())
 
-    def is_new_doc_title(self,block:RichBlock):
-        text_clean=block.text.strip()
-        if len(text_clean)<6  or len(text_clean)>250 or len(text_clean.split())<2:
+    def snapshot_state(self) -> DocumentState:
+        """Trả về snapshot bất biến của DocumentState."""
+        return replace(self.state)
+
+    def is_new_doc_title(self, block: RichBlock) -> bool:
+        text_clean = block.text.strip()
+        if len(text_clean) < 6 or len(text_clean) > 250 or len(text_clean.split()) < 2:
             return False
 
-        first_line=block.lines_data[0]["text"] if block.lines_data else block.text
-        has_keyword=bool(self.DOC_TITLE_TRIGGER.search(first_line.strip()))
-        is_heading_style=(block.max_font_size>=13.5) or (block.is_full_bold and block.max_font_size>=11.0)  or (block.is_full_bold and block.is_uppercase)
+        first_line = block.lines_data[0]["text"] if block.lines_data else block.text
+        has_keyword = bool(self.DOC_TITLE_TRIGGER.search(first_line.strip()))
+        is_heading_style = (
+            (block.max_font_size >= 13.5)
+            or (block.is_full_bold and block.max_font_size >= 12.0)
+            or (block.is_full_bold and block.is_uppercase and block.max_font_size >= 11.0)
+        )
         return has_keyword and is_heading_style
 
     def extract_inline_heading(self,text):
@@ -173,9 +187,13 @@ class AdaptiveStateMachine:
             self.state.doc_title="SỔ TAY SINH VIÊN HCMUS"
             self.state.chapter=None
 
-            words=text_clean.split()
+            words = text_clean.split()
+            first_line = block.lines_data[0]["text"] if block.lines_data else text_clean
+            is_entity_header = bool(self.ENTITY_HEADER_PATTERN.search(first_line.strip()))
 
-            is_intro_article=block.is_full_bold and block.max_font_size>=17.5
+            is_intro_article = (
+                block.is_full_bold and block.max_font_size >= 17.5 and is_entity_header
+            ) or (block.max_font_size >= 20.0 and block.is_full_bold)
 
             is_intro_clause=(
                 block.is_full_bold and
@@ -186,49 +204,46 @@ class AdaptiveStateMachine:
             if is_intro_article:
                 self.state.article=text_clean
                 self.state.reset_below_article()
-                return self.state,"",self.get_header_prefix()
+                return self.snapshot_state(), "", self.get_header_prefix()
 
             elif is_intro_clause:
                 self.state.clause=text_clean
                 self.state.reset_below_clause()
-                return self.state,"",self.get_header_prefix()
+                return self.snapshot_state(), "", self.get_header_prefix()
             
-            return self.state,text_clean,self.get_header_prefix()
+            return self.snapshot_state(), text_clean, self.get_header_prefix()
 
-        if self.is_new_doc_title(block):
-            self.state.reset_all()
-            self.state.doc_title=text_clean
-            self.last_title_y1=block.y1
-            self.last_title_page=block.page_num
-            self.last_chapter_y1=-1.0
-            return self.state,"",self.get_header_prefix()
-
-        # Nối dòng tiêu đề Văn bản ngắt dòng
-        if block.page_num==self.last_title_page and 0<=(block.y0-self.last_title_y1)<=60:
-            if block.max_font_size>=11.0 and (block.is_full_bold and block.is_uppercase):
-                # Không nối nhầm Chương, Điều hoặc Khoản vào tiêu đề văn bản
+        # -------------------------------------------------------------
+        # VÙNG POLICY_ZONE:
+        # 1. Nối dòng Tiêu đề Văn bản bị ngắt dòng (Pending Doc Title Continuation)
+        # -------------------------------------------------------------
+        if block.page_num == self.last_title_page and 0 <= (block.y0 - self.last_title_y1) <= 60:
+            if block.max_font_size >= 11.0 and (block.is_full_bold or block.is_uppercase):
                 if not self.CHAPTER_PATTERN.search(text_clean) and not self.ARTICLE_PATTERN.search(text_clean) and not self.CLAUSE_PATTERN.search(text_clean):
                     if self.state.doc_title:
-                        self.state.doc_title=f"{self.state.doc_title} {text_clean}"
-                        self.last_title_y1=block.y1
-                        return self.state,"",self.get_header_prefix()
+                        self.state.doc_title = f"{self.state.doc_title} {text_clean}"
+                        self.last_title_y1 = block.y1
+                        return self.snapshot_state(), "", self.get_header_prefix()
+        self.last_title_y1 = -1.0
 
-        self.last_title_y1=-1.0
-
-        if block.page_num==self.last_chapter_page and 0<=(block.y0-self.last_chapter_y1)<=60:
-            if (block.max_font_size>=12.0) and (block.is_full_bold or block.is_uppercase):
-                # Không nối nhầm Điều hoặc Mục La Mã vào tên Chương
+        # -------------------------------------------------------------
+        # 2. Nối dòng Tiêu đề CHƯƠNG bị ngắt dòng (UU TIÊN CAO NƠN NEW DOC TITLE!)
+        #    Sửa lỗi trang 88: Block 1 = "Chương I", Block 2 = "NHỮNG QUY ĐỊNH CHUNG"
+        # -------------------------------------------------------------
+        if block.page_num == self.last_chapter_page and 0 <= (block.y0 - self.last_chapter_y1) <= 60:
+            if (block.max_font_size >= 11.0) and (block.is_full_bold or block.is_uppercase):
                 if not self.ARTICLE_PATTERN.search(text_clean) and not self.CLAUSE_PATTERN.search(text_clean):
                     if self.state.chapter:
-                        self.state.chapter=f"{self.state.chapter}: {text_clean}"
-                        self.last_chapter_y1=block.y1
-                        return self.state,"",self.get_header_prefix()
-                
-        self.last_chapter_y1=-1.0
+                        self.state.chapter = f"{self.state.chapter}: {text_clean}"
+                        self.last_chapter_y1 = block.y1
+                        return self.snapshot_state(), "", self.get_header_prefix()
+        self.last_chapter_y1 = -1.0
 
-        # Phát hiện Tiêu đề CHƯƠNG mới
-        chap_match=self.CHAPTER_PATTERN.search(text_clean)
-        if chap_match and ((block.is_full_bold or block.is_uppercase) and block.max_font_size>=12.0):
+        # -------------------------------------------------------------
+        # 3. Phát hiện Tiêu đề CHƯƠNG mới
+        # -------------------------------------------------------------
+        chap_match = self.CHAPTER_PATTERN.search(text_clean)
+        if chap_match and ((block.is_full_bold or block.is_uppercase) and block.max_font_size >= 12.0):
             self.state.reset_below_doc()
             chap_num=chap_match.group(1).strip()
             chap_name=chap_match.group(3).strip() if chap_match.group(3) else ""
@@ -237,13 +252,26 @@ class AdaptiveStateMachine:
             else:
                 self.state.chapter=chap_num
             
-            self.last_chapter_y1=block.y1
-            self.last_chapter_page=block.page_num
-            return self.state,"",self.get_header_prefix()
+            self.last_chapter_y1 = block.y1
+            self.last_chapter_page = block.page_num
+            return self.snapshot_state(), "", self.get_header_prefix()
 
-        # Phát hiện Tiêu đề ĐIỀU hoặc MỤC LA MÃ 
-        is_article=bool(self.ARTICLE_PATTERN.search(text_clean)) and ((block.is_full_bold or block.first_line_is_bold) and block.max_font_size>=12.0)
-        is_roman=bool(self.ROMAN_SECTION_PATTERN.search(text_clean)) and ((block.is_full_bold or block.first_line_is_bold) and block.max_font_size>=12.0)
+        # -------------------------------------------------------------
+        # 4. Phát hiện VĂN BẢN MỚI (chỉ xét khi không phải là Chapter continuation hay Chapter title)
+        # -------------------------------------------------------------
+        if self.is_new_doc_title(block):
+            self.state.reset_all()
+            self.reset_trackers()
+            self.state.doc_title = text_clean
+            self.last_title_y1 = block.y1
+            self.last_title_page = block.page_num
+            return self.snapshot_state(), "", self.get_header_prefix()
+
+        # -------------------------------------------------------------
+        # 5. Phát hiện Tiêu đề ĐIỀU hoặc MỤC LA MÃ 
+        # -------------------------------------------------------------
+        is_article = bool(self.ARTICLE_PATTERN.search(text_clean)) and ((block.is_full_bold or block.first_line_is_bold) and block.max_font_size >= 11.5)
+        is_roman = bool(self.ROMAN_SECTION_PATTERN.search(text_clean)) and ((block.is_full_bold or block.first_line_is_bold) and block.max_font_size >= 11.5)
         if is_roman or is_article:
             heading_title,remaining_body=self.extract_inline_heading(text_clean)
             if heading_title:
@@ -257,31 +285,35 @@ class AdaptiveStateMachine:
 
                         pt_match=self.POINT_PATTERN.search(body_after_clause)
                         if pt_match:
-                            self.state.point=pt_match.group(1)
-                            return self.state,pt_match.group(2).strip(),self.get_header_prefix()
+                            self.state.point = pt_match.group(1)
+                            return self.snapshot_state(), pt_match.group(2).strip(), self.get_header_prefix()
                         else:
-                            return self.state,body_after_clause,self.get_header_prefix()
+                            return self.snapshot_state(), body_after_clause, self.get_header_prefix()
                     else:
-                        return self.state,remaining_body,self.get_header_prefix()
+                        return self.snapshot_state(), remaining_body, self.get_header_prefix()
                 else:
-                    return self.state,"",self.get_header_prefix()
+                    return self.snapshot_state(), "", self.get_header_prefix()
 
-        # Phát hiện KHOẢN / Phân mục con 
-        clause_match=self.CLAUSE_PATTERN.search(text_clean)
+        # -------------------------------------------------------------
+        # 6. Phát hiện KHOẢN / Phân mục con 
+        # -------------------------------------------------------------
+        clause_match = self.CLAUSE_PATTERN.search(text_clean)
         if clause_match:
             self.state.reset_below_article()
             words=text_clean.split()
             ends_with_punct = text_clean.endswith(('.', ':', ';', ',')) or text_clean.lower().endswith('như sau')
             is_title_clause = not ends_with_punct and (block.is_full_bold or len(words) < 15)
             if is_title_clause:
-                self.state.clause=text_clean
-                return self.state,"",self.get_header_prefix()
+                self.state.clause = text_clean
+                return self.snapshot_state(), "", self.get_header_prefix()
             else:
                 self.state.clause=clause_match.group(1)
 
-        # Phát hiện điểm ( a), b), c)...)
-        point_match=self.POINT_PATTERN.search(text_clean)
+        # -------------------------------------------------------------
+        # 7. Phát hiện điểm (a), b), c), d), đ)...)
+        # -------------------------------------------------------------
+        point_match = self.POINT_PATTERN.search(text_clean)
         if point_match:
             self.state.point=point_match.group(1)
         
-        return self.state,text_clean,self.get_header_prefix()
+        return self.snapshot_state(), text_clean, self.get_header_prefix()

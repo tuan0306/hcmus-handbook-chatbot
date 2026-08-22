@@ -49,8 +49,8 @@ def test_unit_state_machine():
     print(f"  -> PASS Bắt Thực thể Intro: {state.article}")
     print(f"  -> PASS Header Intro: {prefix_intro}")
     
-    # 2. Test Nối Dòng Tiêu Đề Chương (Chương I + NHỮNG QUY ĐỊNH CHUNG)
-    print("\n[TEST 1.2] Kiểm tra Nối Dòng Tiêu Đề Chương ('Chương I' + 'NHỮNG QUY ĐỊNH CHUNG'):")
+    # 2. Test Nối Dòng Tiêu Đề Chương ('Chương I' + 'NHỮNG QUY ĐỊNH CHUNG' & Trang 88 'QUY ĐỊNH CHUNG'):
+    print("\n[TEST 1.2] Kiểm tra Nối Dòng Tiêu Đề Chương ('Chương I' + 'NHỮNG QUY ĐỊNH CHUNG' & Trang 88 'QUY ĐỊNH CHUNG'):")
     b_doc = create_mock_block("QUY CHẾ ĐÀO TẠO TRÌNH ĐỘ ĐẠI HỌC", font_size=16.0, is_full_bold=True)
     b_chap_l1 = create_mock_block("Chương I", font_size=13.0, is_full_bold=True, y0=50.0, y1=70.0)
     b_chap_l2 = create_mock_block("NHỮNG QUY ĐỊNH CHUNG", font_size=13.0, is_full_bold=True, y0=80.0, y1=100.0)
@@ -65,7 +65,17 @@ def test_unit_state_machine():
     assert body_chap == "", f"Lỗi: Tên chương dòng 2 bị rơi xuống làm body text: '{body_chap}'"
     assert prefix_chap == "[QUY CHẾ ĐÀO TẠO TRÌNH ĐỘ ĐẠI HỌC - Chương I: NHỮNG QUY ĐỊNH CHUNG - Điều 1: Phạm vi điều chỉnh và đối tượng áp dụng - 1.]", f"Lỗi Header Prefix: '{prefix_chap}'"
     print(f"  -> PASS Nối Dòng Chương: {state.chapter}")
-    print(f"  -> PASS Header Prefix: {prefix_chap}")
+
+    # Test trường hợp Trang 88: Block 1 = 'Chương I', Block 2 = 'QUY ĐỊNH CHUNG' (chứa từ khóa QUY ĐỊNH)
+    b_p88_c1 = create_mock_block("Chương I", font_size=13.0, is_full_bold=True, y0=50.0, y1=70.0, page_num=88)
+    b_p88_c2 = create_mock_block("QUY ĐỊNH CHUNG", font_size=13.0, is_full_bold=True, y0=80.0, y1=100.0, page_num=88)
+    sm_p88 = AdaptiveStateMachine()
+    sm_p88.process_block(b_doc, ZoneType.POLICY_ZONE)
+    sm_p88.process_block(b_p88_c1, ZoneType.POLICY_ZONE)
+    state_p88, _, _ = sm_p88.process_block(b_p88_c2, ZoneType.POLICY_ZONE)
+    assert state_p88.chapter == "Chương I: QUY ĐỊNH CHUNG", f"Lỗi trang 88: 'QUY ĐỊNH CHUNG' bị nuốt thành doc_title thay vì nối vào chapter! Nhận được chapter='{state_p88.chapter}'"
+    assert state_p88.doc_title == "QUY CHẾ ĐÀO TẠO TRÌNH ĐỘ ĐẠI HỌC", "Lỗi: doc_title bị reset nhầm!"
+    print(f"  -> PASS Sửa Lỗi Trang 88 (Chương I + QUY ĐỊNH CHUNG): {state_p88.chapter}")
     
     # 3. Test Bóc Tách Inline Clause trong Tiêu Đề ĐIỀU
     print("\n[TEST 1.3] Kiểm tra Bóc tách Inline Clause trong Tiêu đề Điều:")

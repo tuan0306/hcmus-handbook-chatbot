@@ -40,7 +40,7 @@ def test_unit_zone_detector():
     assert detector.is_policy_trigger(b_pol_1) is True, "Không bắt được Quy chế Đào tạo!"
     assert detector.is_policy_trigger(b_pol_2) is True, "Không bắt được Quy định Rèn luyện!"
     assert detector.is_policy_trigger(b_pol_3) is True, "Không bắt được Nội quy cơ quan!"
-    assert detector.is_policy_trigger(b_pol_3) is True, "Không bắt được Phụ lục!"
+    assert detector.is_policy_trigger(b_pol_4) is True, "Không bắt được Phụ lục!"
     assert detector.is_policy_trigger(b_body) is False, "Bắt nhầm text thân bài thành Tiêu đề!"
     print("  -> PASS: Bắt trúng toàn bộ Tiêu đề Quy chế/Nội quy/Phụ lục và từ chối chính xác văn bản thường!")
     
