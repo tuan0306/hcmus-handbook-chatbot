@@ -62,6 +62,7 @@ exports/
 *.csv
 *.tsv
 plan.md
+progress.md
 data/raw/*.pdf
 !data/raw/STSV2025_ONLINE.pdf
 
