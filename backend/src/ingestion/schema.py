@@ -1,5 +1,5 @@
 from dataclasses import dataclass, asdict
-from typing import Optional, Dict, Any
+from typing import Optional
 from uuid import UUID, uuid5, NAMESPACE_URL
 
 from src.ingestion.zone_detector import ZoneType
@@ -11,14 +11,13 @@ class Chunk:
     raw_content:str
     header_prefix:str
     zone: ZoneType
-    page_num: int
+    page_numbers: tuple[int, ...]
 
     doc_title: Optional[str] = None
     chapter: Optional[str] = None
     article: Optional[str] = None
     clause: Optional[str] = None
     point: Optional[str] = None
-
     source_file:Optional[str]=None
     chunk_index:Optional[int]=None
 
@@ -43,8 +42,17 @@ class Chunk:
         if not self.raw_content:
             raise ValueError("Chunk.raw_content không được rỗng")
 
-        if self.page_num < 1:
-            raise ValueError("Chunk.page_num phải lớn hơn hoặc bằng 1")
+        try:
+            normalized_pages = tuple(
+                sorted({int(page) for page in self.page_numbers})
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Chunk.page_numbers phải là một iterable số nguyên") from exc
+
+        if not normalized_pages or any(page < 1 for page in normalized_pages):
+            raise ValueError("Chunk.page_numbers phải chứa ít nhất một số trang >= 1")
+
+        self.page_numbers = normalized_pages
 
         if not isinstance(self.zone,ZoneType):
             self.zone=ZoneType(self.zone)
@@ -56,11 +64,14 @@ class Chunk:
         if self.is_table and self.is_contact_card:
             raise ValueError("Một Chunk không thể đồng thời là table và contact card")
 
+        if (self.is_table or self.is_contact_card) and len(self.page_numbers) != 1:
+            raise ValueError("Table và contact card phải nằm trọn trong một trang")
+
         if not self.chunk_id:
             index_identity=(str(self.chunk_index) if self.chunk_index is not None else "none")
             identity="|".join([
                 self.source_file or "",
-                str(self.page_num),
+                ",".join(map(str, self.page_numbers)),
                 index_identity,
                 self.zone.value,
                 self.raw_content,
@@ -81,9 +92,39 @@ class Chunk:
     def to_dict(self):
         data=asdict(self)
         data['zone']=self.zone.value
+        data['page_numbers']=list(self.page_numbers)
+        data['page_num']=self.page_num
+        data['page_start']=self.page_start
+        data['page_end']=self.page_end
+        data['page_label']=self.page_label
         return data
+
+    @property
+    def page_num(self):
+        return self.page_numbers[0]
+
+    @property
+    def page_start(self):
+        return self.page_numbers[0]
+
+    @property
+    def page_end(self):
+        return self.page_numbers[-1]
+
+    @property
+    def page_label(self):
+        if len(self.page_numbers) == 1:
+            return str(self.page_start)
+
+        contiguous = self.page_numbers == tuple(
+            range(self.page_start, self.page_end + 1)
+        )
+        if contiguous:
+            return f"{self.page_start}-{self.page_end}"
+
+        return ", ".join(map(str, self.page_numbers))
 
     def to_qdrant_payload(self):
         payload=self.to_dict()
         payload.pop('chunk_id',None)
-        return payload 
+        return payload

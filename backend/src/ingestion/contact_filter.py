@@ -258,7 +258,7 @@ class ContactFilter:
             raw_content=raw_content,
             header_prefix=normalized_prefix,
             zone=zone,
-            page_num=page_num,
+            page_numbers=(page_num,),
             doc_title=effective_doc_title,
             chapter=chapter,
             article=article,

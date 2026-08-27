@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+from dataclasses import fields
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
@@ -130,6 +131,10 @@ def test_unit_build_contact_chunk_success():
     assert chunk_intro.doc_title == "SỔ TAY SINH VIÊN HCMUS"
     assert chunk_intro.article == "PHÒNG ĐÀO TẠO"
     assert chunk_intro.page_num == 7
+    assert chunk_intro.page_numbers == (7,)
+    assert chunk_intro.page_start == 7
+    assert chunk_intro.page_end == 7
+    assert chunk_intro.page_label == "7"
     assert chunk_intro.header_prefix == prefix
     assert "pdt_khtn@hcmus.edu.vn" in chunk_intro.content
     assert chunk_intro.char_count == len(chunk_intro.content)
@@ -143,6 +148,7 @@ def test_unit_build_contact_chunk_success():
         doc_title="QUY CHẾ XỬ LÝ KỶ LUẬT"
     )
     assert chunk_policy.doc_title == "QUY CHẾ XỬ LÝ KỶ LUẬT"
+    assert chunk_policy.to_dict()["page_numbers"] == [7]
     print("PASS Unit 5: Khởi tạo Contact Chunk hợp lệ trong Intro & Policy Zone")
 
 
@@ -176,6 +182,41 @@ def test_unit_build_contact_chunk_exceptions():
         filter_app.build_contact_chunk([b_valid], ZoneType.POLICY_ZONE, "", doc_title=None)
 
     print("PASS Unit 6: Bắt lỗi ngoại lệ đầy đủ (Empty, Multi-page, No-signal, Overflow, Missing-doc)")
+
+
+def test_unit_schema_multi_page_metadata():
+    """Body chunk được phép chứa nhiều trang và vẫn giữ page_num tương thích."""
+    chunk = Chunk(
+        chunk_id="",
+        content="Nội dung của cùng một mục đi xuyên trang.",
+        raw_content="Nội dung của cùng một mục đi xuyên trang.",
+        header_prefix="",
+        zone=ZoneType.POLICY_ZONE,
+        page_numbers=(11, 10, 11),
+    )
+
+    assert chunk.page_num == 10
+    assert "page_num" not in {field.name for field in fields(Chunk)}
+    assert chunk.page_numbers == (10, 11)
+    assert chunk.page_start == 10
+    assert chunk.page_end == 11
+    assert chunk.page_label == "10-11"
+
+    payload = chunk.to_qdrant_payload()
+    assert payload["page_numbers"] == [10, 11]
+    assert payload["page_start"] == 10
+    assert payload["page_end"] == 11
+
+    with pytest.raises(ValueError, match="phải nằm trọn trong một trang"):
+        Chunk(
+            chunk_id="",
+            content="| A |\n| --- |",
+            raw_content="| A |\n| --- |",
+            header_prefix="",
+            zone=ZoneType.POLICY_ZONE,
+            page_numbers=(10, 11),
+            is_table=True,
+        )
 
 
 # 3. INTEGRATION TEST: Quét PDF Thật
@@ -254,6 +295,7 @@ def run_all_tests():
     test_unit_deduplicate_consecutive()
     test_unit_build_contact_chunk_success()
     test_unit_build_contact_chunk_exceptions()
+    test_unit_schema_multi_page_metadata()
     test_integration_real_pdf_contact_cards()
 
     print("\nTẤT CẢ UNIT & INTEGRATION TEST CONTACT FILTER ĐÃ PASS 100%!\n")
