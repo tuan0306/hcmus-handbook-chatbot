@@ -8,6 +8,73 @@ if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
 from src.ingestion.table_extractor import TableExtractor
+from src.ingestion.chunker import (
+    BlockEvent,
+    CaptionEvent,
+    IngestionPipeline,
+    TableEvent,
+)
+from src.ingestion.pdf_parser import RichBlock
+from src.ingestion.state_machine import DocumentState
+from src.ingestion.zone_detector import ZoneType
+
+
+def create_caption_block(
+    text: str,
+    *,
+    y0: float,
+    y1: float,
+    is_bold: bool = False,
+) -> RichBlock:
+    return RichBlock(
+        text=text,
+        page_num=1,
+        bbox=(40.0, y0, 380.0, y1),
+        max_font_size=10.0,
+        bold_char_ratio=1.0 if is_bold else 0.0,
+        is_full_bold=is_bold,
+        first_line_is_bold=is_bold,
+        is_uppercase=text.isupper(),
+        lines_data=[],
+    )
+
+
+def test_chunker_associates_table_caption_without_duplicate_body():
+    pipeline = IngestionPipeline("mock.pdf", parser=object())
+    heading = create_caption_block(
+        "2. Chuẩn ngoại ngữ đầu ra",
+        y0=250.0,
+        y1=270.0,
+        is_bold=True,
+    )
+    lead = create_caption_block(
+        "Các chứng chỉ được công nhận như sau:",
+        y0=273.0,
+        y1=295.0,
+    )
+    unrelated = create_caption_block(
+        "Nội dung bình thường ở phía trên.",
+        y0=180.0,
+        y1=210.0,
+    )
+    table_bbox = (35.0, 300.0, 390.0, 500.0)
+
+    events = pipeline._build_page_events(
+        blocks=[unrelated, heading, lead],
+        tables=[("| A |\n| --- |", table_bbox)],
+    )
+
+    table_events = [event for event in events if isinstance(event, TableEvent)]
+    block_events = [event for event in events if isinstance(event, BlockEvent)]
+    caption_events = [event for event in events if isinstance(event, CaptionEvent)]
+
+    assert len(table_events) == 1
+    assert table_events[0].caption == (
+        "2. Chuẩn ngoại ngữ đầu ra\n"
+        "Các chứng chỉ được công nhận như sau:"
+    )
+    assert [event.block for event in block_events] == [unrelated]
+    assert [event.block for event in caption_events] == [heading, lead]
 
 def test_unit_init_threshold_validation():
     print("\nTEST 1: Unit Test Khởi tạo & Kiểm tra Ngưỡng Overlap")
@@ -31,6 +98,12 @@ def test_unit_init_threshold_validation():
         
     with pytest.raises(ValueError, match="block_overlap_threshold"):
         TableExtractor(block_overlap_threshold=1.05)
+
+    with pytest.raises(ValueError, match="min_table_width_ratio"):
+        TableExtractor(min_table_width_ratio=-0.1)
+
+    with pytest.raises(ValueError, match="min_table_width_ratio"):
+        TableExtractor(min_table_width_ratio=1.01)
         
     print("PASS Unit Test Khởi tạo & Validation ngưỡng!")
 
@@ -334,6 +407,59 @@ def test_real_pdf_known_table_pages_semantically(real_pdf_doc,page_num: int,expe
         width_ratio = table_width / page_width
 
         assert width_ratio >= min_width_ratio, (f"Bảng trang {page_num} có width ratio quá nhỏ: {width_ratio:.3f}")
+
+def test_pipeline_groups_adjacent_multi_page_table_and_restores_header():
+    pipeline = IngestionPipeline("mock.pdf", parser=object())
+    pipeline.zone_detector.current_zone = ZoneType.POLICY_ZONE
+    pipeline.state_machine.state = DocumentState(
+        doc_title="Sổ tay sinh viên",
+        article="Điều 10. Xử lý vi phạm",
+        page_num=1,
+    )
+
+    columns = ("STT", "Nội dung vi phạm", "Hình thức xử lý")
+    pipeline._emit_table(
+        event=TableEvent(
+            y0=440.0,
+            markdown=(
+                "| STT | Nội dung vi phạm | Hình thức xử lý |\n"
+                "| --- | --- | --- |\n"
+                "| 1 | Vi phạm lần đầu | Nhắc nhở |"
+            ),
+            bbox=(25.0, 440.0, 407.0, 570.0),
+            caption="Bảng xử lý vi phạm",
+        ),
+        page_num=1,
+        page_height=600.0,
+    )
+
+    pipeline.state_machine.state.page_num = 2
+    pipeline._emit_table(
+        event=TableEvent(
+            y0=28.0,
+            markdown=(
+                "| 2 | Vi phạm lần hai | Cảnh cáo |\n"
+                "| --- | --- | --- |\n"
+                "| 3 | Vi phạm nghiêm trọng | Đình chỉ |"
+            ),
+            bbox=(25.0, 28.0, 407.0, 520.0),
+        ),
+        page_num=2,
+        page_height=600.0,
+    )
+    pipeline._finalize_table_part_counts()
+
+    first, second = pipeline._chunks
+    assert first.table_group_id == second.table_group_id
+    assert (first.table_part_index, second.table_part_index) == (1, 2)
+    assert first.table_part_count == second.table_part_count == 2
+    assert not first.is_table_continuation
+    assert second.is_table_continuation
+    assert second.table_title == "Bảng xử lý vi phạm"
+    assert second.table_columns == columns
+    assert "| STT | Nội dung vi phạm | Hình thức xử lý |" in second.raw_content
+    assert "| 2 | Vi phạm lần hai | Cảnh cáo |" in second.raw_content
+
 
 if __name__ == "__main__":
     print("BẮT ĐẦU KIỂM THỬ MODULE TABLE EXTRACTOR (table_extractor.py)")

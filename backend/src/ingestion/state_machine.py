@@ -213,10 +213,9 @@ class AdaptiveStateMachine:
             
             return self.snapshot_state(), text_clean, self.get_header_prefix()
 
-        # -------------------------------------------------------------
         # VÙNG POLICY_ZONE:
-        # 1. Nối dòng Tiêu đề Văn bản bị ngắt dòng (Pending Doc Title Continuation)
-        # -------------------------------------------------------------
+        # 1. Nối dòng Tiêu đề Văn bản bị ngắt dòng
+        
         if block.page_num == self.last_title_page and 0 <= (block.y0 - self.last_title_y1) <= 60:
             if block.max_font_size >= 11.0 and (block.is_full_bold or block.is_uppercase):
                 if not self.CHAPTER_PATTERN.search(text_clean) and not self.ARTICLE_PATTERN.search(text_clean) and not self.CLAUSE_PATTERN.search(text_clean):
@@ -226,10 +225,7 @@ class AdaptiveStateMachine:
                         return self.snapshot_state(), "", self.get_header_prefix()
         self.last_title_y1 = -1.0
 
-        # -------------------------------------------------------------
-        # 2. Nối dòng Tiêu đề CHƯƠNG bị ngắt dòng (UU TIÊN CAO NƠN NEW DOC TITLE!)
-        #    Sửa lỗi trang 88: Block 1 = "Chương I", Block 2 = "NHỮNG QUY ĐỊNH CHUNG"
-        # -------------------------------------------------------------
+        # 2. Nối dòng Tiêu đề CHƯƠNG bị ngắt dòng
         if block.page_num == self.last_chapter_page and 0 <= (block.y0 - self.last_chapter_y1) <= 60:
             if (block.max_font_size >= 11.0) and (block.is_full_bold or block.is_uppercase):
                 if not self.ARTICLE_PATTERN.search(text_clean) and not self.CLAUSE_PATTERN.search(text_clean):
@@ -239,9 +235,7 @@ class AdaptiveStateMachine:
                         return self.snapshot_state(), "", self.get_header_prefix()
         self.last_chapter_y1 = -1.0
 
-        # -------------------------------------------------------------
         # 3. Phát hiện Tiêu đề CHƯƠNG mới
-        # -------------------------------------------------------------
         chap_match = self.CHAPTER_PATTERN.search(text_clean)
         if chap_match and ((block.is_full_bold or block.is_uppercase) and block.max_font_size >= 12.0):
             self.state.reset_below_doc()
@@ -256,9 +250,7 @@ class AdaptiveStateMachine:
             self.last_chapter_page = block.page_num
             return self.snapshot_state(), "", self.get_header_prefix()
 
-        # -------------------------------------------------------------
         # 4. Phát hiện VĂN BẢN MỚI (chỉ xét khi không phải là Chapter continuation hay Chapter title)
-        # -------------------------------------------------------------
         if self.is_new_doc_title(block):
             self.state.reset_all()
             self.reset_trackers()
@@ -267,9 +259,7 @@ class AdaptiveStateMachine:
             self.last_title_page = block.page_num
             return self.snapshot_state(), "", self.get_header_prefix()
 
-        # -------------------------------------------------------------
         # 5. Phát hiện Tiêu đề ĐIỀU hoặc MỤC LA MÃ 
-        # -------------------------------------------------------------
         is_article = bool(self.ARTICLE_PATTERN.search(text_clean)) and ((block.is_full_bold or block.first_line_is_bold) and block.max_font_size >= 11.5)
         is_roman = bool(self.ROMAN_SECTION_PATTERN.search(text_clean)) and ((block.is_full_bold or block.first_line_is_bold) and block.max_font_size >= 11.5)
         if is_roman or is_article:
@@ -294,9 +284,7 @@ class AdaptiveStateMachine:
                 else:
                     return self.snapshot_state(), "", self.get_header_prefix()
 
-        # -------------------------------------------------------------
         # 6. Phát hiện KHOẢN / Phân mục con 
-        # -------------------------------------------------------------
         clause_match = self.CLAUSE_PATTERN.search(text_clean)
         if clause_match:
             self.state.reset_below_article()
@@ -309,9 +297,7 @@ class AdaptiveStateMachine:
             else:
                 self.state.clause=clause_match.group(1)
 
-        # -------------------------------------------------------------
         # 7. Phát hiện điểm (a), b), c), d), đ)...)
-        # -------------------------------------------------------------
         point_match = self.POINT_PATTERN.search(text_clean)
         if point_match:
             self.state.point=point_match.group(1)

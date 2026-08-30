@@ -13,6 +13,9 @@ class TableExtractor:
     def __init__(self,block_overlap_threshold=0.50,min_table_width_ratio= 0.25):
         if not 0.0<=block_overlap_threshold<=1.0:
             raise ValueError("block_overlap_threshold phải nằm trong khoảng [0.0, 1.0]")
+
+        if not 0.0 <= min_table_width_ratio <= 1.0:
+            raise ValueError("min_table_width_ratio phải nằm trong khoảng [0.0, 1.0]")
         
         self.block_overlap_threshold=block_overlap_threshold
         self.min_table_width_ratio= min_table_width_ratio
@@ -125,6 +128,15 @@ class TableExtractor:
                 bbox=self.normalize_bbox(table.bbox)
                 table_width=bbox[2]-bbox[0]
                 page_width = float(page.rect.width)
+
+                if page_width <= 0:
+                    logger.warning(
+                        "Bỏ qua table candidate vì trang %s có chiều rộng không hợp lệ: %s",
+                        page_num,
+                        page_width,
+                    )
+                    continue
+
                 width_ratio = table_width / page_width
                 if width_ratio<self.min_table_width_ratio:
                     logger.debug("Bỏ candidate table nhỏ tại trang %s, ""table index %s: width_ratio=%.3f",page_num,table_index,width_ratio)

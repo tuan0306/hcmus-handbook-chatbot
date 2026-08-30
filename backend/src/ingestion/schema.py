@@ -24,6 +24,13 @@ class Chunk:
     is_table:bool=False
     is_contact_card:bool=False
 
+    table_group_id: Optional[str] = None
+    table_part_index: Optional[int] = None
+    table_part_count: Optional[int] = None
+    is_table_continuation: bool = False
+    table_title: Optional[str] = None
+    table_columns: tuple[str, ...] = ()
+
     char_count:int= 0
     token_estimate:int= 0
 
@@ -67,6 +74,50 @@ class Chunk:
         if (self.is_table or self.is_contact_card) and len(self.page_numbers) != 1:
             raise ValueError("Table và contact card phải nằm trọn trong một trang")
 
+        if self.is_table_continuation and not self.is_table:
+            raise ValueError("is_table_continuation chỉ hợp lệ với Table Chunk")
+
+        has_table_metadata = any((
+            self.table_group_id,
+            self.table_part_index is not None,
+            self.table_part_count is not None,
+            self.table_title,
+            self.table_columns,
+        ))
+        if has_table_metadata and not self.is_table:
+            raise ValueError("Table metadata is only valid for a Table Chunk")
+
+        if self.is_table_continuation and (
+            not self.table_group_id
+            or self.table_part_index is None
+            or self.table_part_index < 2
+        ):
+            raise ValueError(
+                "Table continuation requires table_group_id and table_part_index >= 2"
+            )
+
+        if self.table_part_index is not None and self.table_part_index < 1:
+            raise ValueError("table_part_index phải lớn hơn hoặc bằng 1")
+
+        if self.table_part_count is not None:
+            if self.table_part_count < 1:
+                raise ValueError("table_part_count phải lớn hơn hoặc bằng 1")
+            if (
+                self.table_part_index is not None
+                and self.table_part_index > self.table_part_count
+            ):
+                raise ValueError("table_part_index không được lớn hơn table_part_count")
+
+        self.table_title = (
+            str(self.table_title).strip()
+            if self.table_title is not None
+            else None
+        )
+        self.table_columns = tuple(
+            str(column).strip()
+            for column in self.table_columns
+        )
+
         if not self.chunk_id:
             index_identity=(str(self.chunk_index) if self.chunk_index is not None else "none")
             identity="|".join([
@@ -97,6 +148,7 @@ class Chunk:
         data['page_start']=self.page_start
         data['page_end']=self.page_end
         data['page_label']=self.page_label
+        data['table_columns']=list(self.table_columns)
         return data
 
     @property
