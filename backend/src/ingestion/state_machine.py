@@ -1,6 +1,6 @@
 from dataclasses import dataclass, replace
 import re
-from typing import Optional, Dict, Any, Tuple
+from typing import Optional
 from src.ingestion.pdf_parser import RichBlock
 from src.ingestion.zone_detector import ZoneType
 
@@ -38,19 +38,13 @@ class DocumentState:
     def reset_below_clause(self):
         self.point=None
     
-    def to_dict(self):
-        return {
-            "doc_title": self.doc_title,
-            "chapter": self.chapter,
-            "article": self.article,
-            "clause": self.clause,
-            "point": self.point,
-            "page_num": self.page_num
-        }
-
 class AdaptiveStateMachine:
+    ALPHA_SECTION_PATTERN=re.compile(
+        r"^[A-ZĐ]/\s+",
+        re.IGNORECASE | re.UNICODE,
+    )
     DOC_TITLE_TRIGGER=re.compile(
-        r"^(QUY CHẾ|QUY ĐỊNH|NỘI QUY|THÔNG TIN|HƯỚNG DẪN THỰC HIỆN|HƯỚNG DẪN ĐÁNH GIÁ|ĐIỀU LỆ|PHỤ LỤC|PHỤC LỤC|BẢNG PHỤ LỤC)\b",
+        r"^(QUY CHẾ|QUY ĐỊNH|NỘI QUY|THÔNG TIN|HƯỚNG DẪN THỰC HIỆN|HƯỚNG DẪN ĐÁNH GIÁ|ĐIỀU LỆ|PHỤ LỤC|PHỤC LỤC|BẢNG PHỤ LỤC|DANH MỤC|LƯU Ý)\b",
         re.IGNORECASE | re.UNICODE
     )
 
@@ -70,7 +64,7 @@ class AdaptiveStateMachine:
     )
 
     CLAUSE_PATTERN=re.compile(
-        r"^(Khoản\s+\d+|\d+[\.\)])\s*(.*)$",
+        r"^(Khoản\s+\d{1,2}|\d{1,2}[\.\)])\s*(.*)$",
         re.IGNORECASE | re.UNICODE
     )
 
@@ -80,7 +74,7 @@ class AdaptiveStateMachine:
     )
 
     INLINE_CLAUSE_PATTERN = re.compile(
-        r"[\.\:\-]\s+(\d+[\.\)]|Khoản\s+\d+)\s+",
+        r"[\.\:\-]\s+(\d{1,2}[\.\)]|Khoản\s+\d{1,2})\s+",
         re.IGNORECASE
     )
 
@@ -97,12 +91,20 @@ class AdaptiveStateMachine:
         # Theo dõi nối dòng Tiêu đề Chương
         self.last_chapter_y1 = -1.0
         self.last_chapter_page = -1
+        self.last_article_y1=-1.0
+        self.last_article_page=-1
+        self.last_clause_y1=-1.0
+        self.last_clause_page=-1
 
     def reset_trackers(self):
         self.last_title_y1 = -1.0
         self.last_title_page = -1
         self.last_chapter_y1 = -1.0
         self.last_chapter_page = -1
+        self.last_article_y1=-1.0
+        self.last_article_page=-1
+        self.last_clause_y1=-1.0
+        self.last_clause_page=-1
 
     def clean_text(self,text):
         return " ".join(text.strip().split())
@@ -218,7 +220,12 @@ class AdaptiveStateMachine:
         
         if block.page_num == self.last_title_page and 0 <= (block.y0 - self.last_title_y1) <= 60:
             if block.max_font_size >= 11.0 and (block.is_full_bold or block.is_uppercase):
-                if not self.CHAPTER_PATTERN.search(text_clean) and not self.ARTICLE_PATTERN.search(text_clean) and not self.CLAUSE_PATTERN.search(text_clean):
+                if (
+                    not self.CHAPTER_PATTERN.search(text_clean)
+                    and not self.ARTICLE_PATTERN.search(text_clean)
+                    and not self.CLAUSE_PATTERN.search(text_clean)
+                    and not self.ALPHA_SECTION_PATTERN.search(text_clean)
+                ):
                     if self.state.doc_title:
                         self.state.doc_title = f"{self.state.doc_title} {text_clean}"
                         self.last_title_y1 = block.y1
@@ -234,6 +241,26 @@ class AdaptiveStateMachine:
                         self.last_chapter_y1 = block.y1
                         return self.snapshot_state(), "", self.get_header_prefix()
         self.last_chapter_y1 = -1.0
+
+        # Nối dòng tiêu đề Khoản/Phân mục in đậm bị PyMuPDF tách block.
+        if block.page_num==self.last_clause_page and 0<=(block.y0-self.last_clause_y1)<=60:
+            if block.max_font_size>=11.0 and (block.is_full_bold or block.first_line_is_bold):
+                if not self.ARTICLE_PATTERN.search(text_clean) and not self.CLAUSE_PATTERN.search(text_clean):
+                    if self.state.clause:
+                        self.state.clause=f"{self.state.clause} {text_clean}"
+                        self.last_clause_y1=block.y1
+                        return self.snapshot_state(),"",self.get_header_prefix()
+        self.last_clause_y1=-1.0
+
+        # Nối dòng tiêu đề Điều/Mục La Mã in đậm bị tách block.
+        if block.page_num==self.last_article_page and 0<=(block.y0-self.last_article_y1)<=60:
+            if block.max_font_size>=11.0 and (block.is_full_bold or block.first_line_is_bold):
+                if not self.ARTICLE_PATTERN.search(text_clean) and not self.CLAUSE_PATTERN.search(text_clean):
+                    if self.state.article:
+                        self.state.article=f"{self.state.article} {text_clean}"
+                        self.last_article_y1=block.y1
+                        return self.snapshot_state(),"",self.get_header_prefix()
+        self.last_article_y1=-1.0
 
         # 3. Phát hiện Tiêu đề CHƯƠNG mới
         chap_match = self.CHAPTER_PATTERN.search(text_clean)
@@ -267,6 +294,8 @@ class AdaptiveStateMachine:
             if heading_title:
                 self.state.reset_below_chapter()
                 self.state.article=heading_title
+                self.last_article_y1=block.y1
+                self.last_article_page=block.page_num
                 if remaining_body:
                     cl_match=self.CLAUSE_PATTERN.search(remaining_body)
                     if cl_match:
@@ -290,9 +319,21 @@ class AdaptiveStateMachine:
             self.state.reset_below_article()
             words=text_clean.split()
             ends_with_punct = text_clean.endswith(('.', ':', ';', ',')) or text_clean.lower().endswith('như sau')
-            is_title_clause = not ends_with_punct and (block.is_full_bold or len(words) < 15)
+            is_title_clause = (
+                not ends_with_punct
+                and len(words)<=15
+                and (
+                    block.is_full_bold
+                    or (
+                        block.first_line_is_bold
+                        and block.max_font_size>=11.0
+                    )
+                )
+            )
             if is_title_clause:
                 self.state.clause = text_clean
+                self.last_clause_y1=block.y1
+                self.last_clause_page=block.page_num
                 return self.snapshot_state(), "", self.get_header_prefix()
             else:
                 self.state.clause=clause_match.group(1)

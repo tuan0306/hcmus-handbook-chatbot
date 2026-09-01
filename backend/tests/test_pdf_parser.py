@@ -1,5 +1,4 @@
 from pathlib import Path
-import os
 import sys
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -7,6 +6,33 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from src.ingestion.pdf_parser import PDFParser, RichBlock
+
+
+def test_page_number_line_filter_is_geometry_aware():
+    page_height=595.0
+
+    assert PDFParser.is_page_number_line(
+        "148",
+        (206.0,532.5,390.0,557.6),
+        page_height,
+    )
+    assert PDFParser.is_page_number_line(
+        "5",
+        (208.0,574.8,213.0,585.6),
+        page_height,
+    )
+
+    # Số trong nội dung hoặc cell bảng không phải footer.
+    assert not PDFParser.is_page_number_line(
+        "148",
+        (206.0,300.0,220.0,315.0),
+        page_height,
+    )
+    assert not PDFParser.is_page_number_line(
+        "Điều 148",
+        (206.0,574.8,260.0,585.6),
+        page_height,
+    )
 
 def create_mock_block(text: str, bbox: tuple, page_num: int = 1) -> RichBlock:
     """Helper tạo RichBlock giả lập để phục vụ Unit Test."""
@@ -128,6 +154,3 @@ def test_pdf_parser():
         print("\n  ✓ Assertions cho trang PDF thật thành công (Bảo toàn 100% dữ liệu & khối)!")
 
     print(f"\nTẤT CẢ CÁC BÀI TEST CHO PDF PARSER ĐÃ PASS HOÀN HẢO!")
-
-if __name__ == "__main__":
-    test_pdf_parser()

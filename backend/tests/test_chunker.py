@@ -11,6 +11,12 @@ import pytest
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 PROJECT_ROOT = BACKEND_DIR.parent
 PDF_PATH = PROJECT_ROOT / "data" / "raw" / "STSV2025_ONLINE.pdf"
+EXCLUDED_PAGES = {
+    44: "LOW_TEXT_QUALITY_REQUIRES_OCR",
+    50: "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR",
+    51: "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR",
+    52: "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR",
+}
 
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
@@ -25,6 +31,7 @@ from src.ingestion.chunker import (  # noqa: E402
 )
 from src.ingestion.state_machine import DocumentState
 from src.ingestion.zone_detector import ZoneType
+from src.ingestion.validator import ChunkValidator, ValidationConfig
 
 
 @pytest.fixture(scope="session")
@@ -32,7 +39,7 @@ def real_chunks():
     # Chạy pipeline thật đúng một lần để không nhân thời gian của test suite
     assert PDF_PATH.is_file(), f"Không tìm thấy PDF kiểm thử: {PDF_PATH}"
 
-    with IngestionPipeline(PDF_PATH) as pipeline:
+    with IngestionPipeline(PDF_PATH, excluded_pages=EXCLUDED_PAGES) as pipeline:
         chunks = pipeline.run()
 
     assert chunks, "Pipeline PDF thật không sinh chunk"
@@ -70,6 +77,71 @@ def test_splitter_is_bounded_progressive_and_offset_exact():
     assert all(left.end > right.start for left, right in zip(slices, slices[1:]))
     assert slices[0].start == 0
     assert slices[-1].end == len(text)
+    assert all(
+        not (text[item.start - 1].isalnum() and text[item.start].isalnum())
+        for item in slices[1:]
+    )
+
+
+def test_validator_rejects_corrupt_text_and_excluded_page_reference():
+    pipeline = IngestionPipeline("mock.pdf", parser=object())
+    chunk = pipeline._build_chunk(
+        raw_content="Nội dung lỗi \x00 và \x01.",
+        page_numbers=(50,),
+        zone=ZoneType.POLICY_ZONE,
+        state=DocumentState(doc_title="Quy chế", page_num=50),
+        header_prefix="[Quy chế]",
+    )
+
+    report = ChunkValidator().validate(
+        [chunk],
+        excluded_pages={50: "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR"},
+    )
+    codes = {issue.code for issue in report.issues}
+
+    assert not report.is_valid
+    assert "TEXT_CONTAINS_NULL_CHARACTER" in codes
+    assert "TEXT_CONTAINS_CONTROL_CHARACTER" in codes
+    assert "CHUNK_REFERENCES_EXCLUDED_PAGE" in codes
+    assert report.stats.excluded_pages == {
+        "50": "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR"
+    }
+
+
+def test_table_title_ignores_marker_only_caption_and_hierarchy():
+    event = TableEvent(0.0, "| A |\n| --- |", (0.0, 0.0, 1.0, 1.0), "a)")
+    state = DocumentState(
+        doc_title="Sổ tay sinh viên",
+        article="Điều 7. Quyền của sinh viên",
+        clause="7.",
+        point="b)",
+        page_num=1,
+    )
+
+    assert IngestionPipeline._table_title(event, state) == "Điều 7. Quyền của sinh viên"
+
+    fragment_event = TableEvent(
+        0.0,
+        "| A |\n| --- |",
+        (0.0, 0.0, 1.0, 1.0),
+        "quả học tập được phân loại như sau:",
+    )
+    assert IngestionPipeline._table_title(fragment_event, state) == (
+        "Điều 7. Quyền của sinh viên"
+    )
+
+
+def test_decorative_excerpt_label_is_not_emitted_as_body():
+    pipeline=IngestionPipeline("mock.pdf",parser=object())
+    pipeline._append_body(
+        text="TRÍCH LƯỢC",
+        page_num=1,
+        zone=ZoneType.POLICY_ZONE,
+        state=DocumentState(doc_title="Quy định",page_num=1),
+    )
+    pipeline._flush_body()
+
+    assert pipeline._chunks == []
 
 
 @pytest.mark.parametrize("value", [None, "", "   \n\t"])
@@ -102,6 +174,46 @@ def test_segment_join_and_page_mapping_are_exact():
 
     with pytest.raises(RuntimeError):
         IngestionPipeline._pages_for_slice(TextSlice("x", 20, 21), spans)
+
+
+def test_validator_rejects_numeric_only_body_as_page_artifact():
+    pipeline=IngestionPipeline("mock.pdf",parser=object())
+    chunk=pipeline._build_chunk(
+        raw_content="148",
+        page_numbers=(150,),
+        zone=ZoneType.POLICY_ZONE,
+        state=DocumentState(doc_title="Quy chế",page_num=150),
+        header_prefix="[Quy chế]",
+    )
+
+    report=ChunkValidator().validate([chunk])
+
+    assert not report.is_valid
+    assert any(
+        issue.code=="SUSPECTED_PAGE_NUMBER_ARTIFACT"
+        for issue in report.issues
+    )
+
+
+def test_validator_short_body_issue_contains_review_context():
+    pipeline=IngestionPipeline("mock.pdf",parser=object())
+    state=DocumentState(doc_title="Quy chế",article="Điều 1",page_num=1)
+    chunk=pipeline._build_chunk(
+        raw_content="Nội dung ngắn.",
+        page_numbers=(1,),
+        zone=ZoneType.POLICY_ZONE,
+        state=state,
+        header_prefix="[Quy chế - Điều 1]",
+    )
+    validator=ChunkValidator(ValidationConfig(body_extreme_warning_chars=20))
+
+    report=validator.validate([chunk])
+    issue=next(item for item in report.issues if item.code=="BODY_EXTREMELY_SHORT")
+
+    assert report.is_valid
+    assert issue.details["raw_preview"]=="Nội dung ngắn."
+    assert issue.details["article"]=="Điều 1"
+    assert issue.details["content_length"]==len(chunk.content)
 
 
 def test_body_buffer_crosses_page_but_flushes_when_hierarchy_changes():
@@ -198,9 +310,9 @@ def test_real_pdf_exact_baseline_distribution(real_chunks):
         for chunk in real_chunks
     )
 
-    assert len(real_chunks) == 867
-    assert counts == {"body": 797, "contact": 40, "table": 30}
-    assert sum(len(chunk.page_numbers) > 1 for chunk in real_chunks if not chunk.is_table and not chunk.is_contact_card) == 64
+    assert len(real_chunks) == 823
+    assert counts == {"body": 756, "contact": 37, "table": 30}
+    assert sum(len(chunk.page_numbers) > 1 for chunk in real_chunks if not chunk.is_table and not chunk.is_contact_card) == 50
     assert max(len(chunk.raw_content) for chunk in real_chunks if not chunk.is_table and not chunk.is_contact_card) == 999
 
 
@@ -217,6 +329,12 @@ def test_real_pdf_global_chunk_invariants(real_chunks):
         assert chunk.page_numbers == tuple(sorted(set(chunk.page_numbers)))
         assert all(page >= 1 for page in chunk.page_numbers)
         assert chunk.content.endswith(chunk.raw_content)
+        assert not set(chunk.page_numbers).intersection(EXCLUDED_PAGES)
+        assert "\ufffd" not in chunk.content
+        assert not any(
+            ord(char) < 32 and char not in "\t\n\r"
+            for char in chunk.content
+        )
 
         payload = chunk.to_qdrant_payload()
         assert "chunk_id" not in payload
@@ -237,6 +355,7 @@ def test_real_pdf_body_invariants(real_chunks):
     assert body_chunks
     for chunk in body_chunks:
         assert len(chunk.raw_content) <= 1000
+        assert not chunk.raw_content.strip().isdigit()
         assert chunk.table_group_id is None
         assert chunk.table_part_index is None
         assert chunk.table_part_count is None
@@ -249,14 +368,54 @@ def test_real_pdf_contact_invariants_and_signals(real_chunks):
     pipeline_filter = IngestionPipeline("mock.pdf", parser=object()).contact_filter
     contacts = [chunk for chunk in real_chunks if chunk.is_contact_card]
 
-    assert len(contacts) == 40
+    assert len(contacts) == 37
     for chunk in contacts:
         assert not chunk.is_table
         assert len(chunk.page_numbers) == 1
-        assert len(chunk.raw_content) <= pipeline_filter.MAX_CONTACT_RAW_CHARS
+        assert len(chunk.raw_content) <= pipeline_filter.MAX_CONTACT_DIRECTORY_RAW_CHARS
         signals = pipeline_filter.extract_signals(chunk.raw_content)
         assert any(signals.values()), f"Contact chunk thiếu tín hiệu: {chunk.raw_content!r}"
         assert chunk.table_group_id is None
+
+    combined="\n".join(chunk.raw_content for chunk in contacts)
+    assert "(028) 38 355 272" in combined
+    assert "(028) 62 884 499" in combined
+
+
+def test_real_pdf_contact_directory_has_clean_metadata_and_atomic_routing(real_chunks):
+    directory=[
+        chunk
+        for chunk in real_chunks
+        if chunk.doc_title
+        and chunk.doc_title.startswith("DANH MỤC ĐIỆN THOẠI")
+    ]
+
+    assert directory
+    assert all(chunk.is_contact_card for chunk in directory)
+    assert all(chunk.clause is None for chunk in directory)
+    assert {chunk.page_num for chunk in directory} == {175,176}
+    assert "1900.05.55.59" in "\n".join(
+        chunk.raw_content for chunk in directory
+    )
+
+
+def test_real_pdf_formula_layouts_are_linearized(real_chunks):
+    combined="\n".join(chunk.raw_content for chunk in real_chunks)
+
+    assert "A = (∑ từ i=1 đến N của n_i × a_i)" in combined
+    assert "R = (∑ từ i=1 đến N của r_i) / N" in combined
+    assert "n. a A\ni i\n= = N" not in combined
+
+
+def test_real_pdf_multiblock_headings_do_not_leak_as_body_fragments(real_chunks):
+    body_texts={
+        chunk.raw_content.strip()
+        for chunk in real_chunks
+        if not chunk.is_table and not chunk.is_contact_card
+    }
+
+    assert "nghiệp/dự án tốt nghiệp" not in body_texts
+    assert "khởi nghiệp" not in body_texts
 
 
 def test_real_pdf_logical_table_groups_are_complete(real_chunks):
@@ -336,7 +495,3 @@ def test_real_pdf_zone_boundary_is_not_mixed_inside_body(real_chunks):
         ZoneType.POLICY_ZONE,
     }
     assert all(isinstance(chunk.zone, ZoneType) for chunk in body_chunks)
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v", "-s"]))

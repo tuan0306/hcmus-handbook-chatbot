@@ -1,5 +1,4 @@
 from pathlib import Path
-import os
 import sys
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
@@ -105,8 +104,3 @@ def test_integration_on_real_pdf():
     for z, count in zone_stats.items():
         print(f"  - {z.value}: {count} blocks")
     assert len(transitions_log) > 0, "Không phát hiện được bất kỳ lần chuyển vùng nào trên tài liệu thật"
-
-
-if __name__ == "__main__":
-    test_unit_zone_detector()
-    test_integration_on_real_pdf()

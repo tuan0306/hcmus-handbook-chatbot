@@ -5,7 +5,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 from src.ingestion.pdf_parser import RichBlock, PDFParser
 from src.ingestion.zone_detector import ZoneDetector, ZoneType
-from src.ingestion.state_machine import AdaptiveStateMachine, DocumentState
+from src.ingestion.state_machine import AdaptiveStateMachine
 
 def create_mock_block(
     text: str,
@@ -32,6 +32,95 @@ def create_mock_block(
             "bold_char_ratio": 1.0 if is_full_bold else 0.0
         }]
     )
+
+
+def test_policy_numbered_sentence_is_not_misclassified_as_clause_title():
+    sm=AdaptiveStateMachine()
+    first=create_mock_block(
+        "1. Được nhập học đúng ngành đã trúng tuyển theo quy định của ĐHQG-",
+        font_size=10.0,
+        is_full_bold=False,
+    )
+
+    state,body,_=sm.process_block(first,ZoneType.POLICY_ZONE)
+
+    assert state.clause=="1."
+    assert body==first.text
+
+
+def test_policy_bold_short_clause_title_is_still_recognized():
+    sm=AdaptiveStateMachine()
+    heading=create_mock_block(
+        "2. Tiêu chuẩn xét khen thưởng",
+        font_size=11.5,
+        is_full_bold=True,
+    )
+
+    state,body,_=sm.process_block(heading,ZoneType.POLICY_ZONE)
+
+    assert state.clause==heading.text
+    assert body==""
+
+
+def test_phone_number_prefix_is_not_promoted_to_clause():
+    sm=AdaptiveStateMachine()
+    block=create_mock_block(
+        "0903.651.531, email: hoattdt@yahoo.com",
+        font_size=10.0,
+    )
+
+    state,body,_=sm.process_block(block,ZoneType.POLICY_ZONE)
+
+    assert state.clause is None
+    assert body==block.text
+
+
+def test_policy_multiblock_article_heading_is_joined_without_body_fragment():
+    sm=AdaptiveStateMachine()
+    first=create_mock_block(
+        "Điều 10. Đánh giá đồ án tốt nghiệp, khóa luận tốt nghiệp/thực tập tốt",
+        font_size=12.0,
+        is_full_bold=True,
+        y0=100.0,
+        y1=120.0,
+    )
+    continuation=create_mock_block(
+        "nghiệp/dự án tốt nghiệp",
+        font_size=12.0,
+        is_full_bold=True,
+        y0=125.0,
+        y1=145.0,
+    )
+
+    sm.process_block(first,ZoneType.POLICY_ZONE)
+    state,body,_=sm.process_block(continuation,ZoneType.POLICY_ZONE)
+
+    assert state.article.endswith("nghiệp/dự án tốt nghiệp")
+    assert body==""
+
+
+def test_policy_multiblock_clause_heading_is_joined_without_body_fragment():
+    sm=AdaptiveStateMachine()
+    first=create_mock_block(
+        "4. Giáo dục kỹ năng: Kỹ năng sống, kỹ năng nghề nghiệp, việc làm và",
+        font_size=12.0,
+        is_full_bold=True,
+        y0=100.0,
+        y1=120.0,
+    )
+    continuation=create_mock_block(
+        "khởi nghiệp",
+        font_size=12.0,
+        is_full_bold=True,
+        y0=125.0,
+        y1=145.0,
+    )
+
+    sm.process_block(first,ZoneType.POLICY_ZONE)
+    state,body,_=sm.process_block(continuation,ZoneType.POLICY_ZONE)
+
+    assert state.clause.endswith("khởi nghiệp")
+    assert body==""
 
 def test_unit_state_machine():
     print("\nPHẦN 1: UNIT TEST ADAPTIVE STATE MACHINE")
@@ -211,7 +300,3 @@ def test_integration_state_machine_on_real_pdf():
         f"({blocks_with_doc / total_policy_blocks * 100:.1f}%)"
     )
     print("\nẤT CẢ TEST ADAPTIVE STATE MACHINE ĐÃ PASS HOÀN HẢO! <<<")
-    
-if __name__ == "__main__":
-    test_unit_state_machine()
-    test_integration_state_machine_on_real_pdf()

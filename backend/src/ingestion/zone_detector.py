@@ -1,6 +1,6 @@
 from enum import Enum
 import re
-from typing import Optional, Tuple
+from typing import Optional
 from src.ingestion.pdf_parser import RichBlock
 
 class ZoneType(str,Enum):
@@ -28,7 +28,6 @@ class ZoneDetector:
         is_heading_style = (
             (block.max_font_size >= 13.5)
             or (block.is_full_bold and block.max_font_size >= 11.0)
-            or (block.is_uppercase and block.is_full_bold and block.max_font_size >= 11.0)
         )
 
         return has_policy_keyword and is_heading_style
@@ -47,4 +46,3 @@ class ZoneDetector:
         self.current_zone = ZoneType.INTRO_ZONE
         self.last_transition_page = None
 
-    

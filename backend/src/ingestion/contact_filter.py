@@ -17,6 +17,7 @@ class ContactFilter:
     DEFAULT_DOC_TITLE="SỔ TAY SINH VIÊN HCMUS"
 
     MAX_CONTACT_RAW_CHARS = 300
+    MAX_CONTACT_DIRECTORY_RAW_CHARS = 1500
 
     EMAIL_PATTERN = re.compile(
         r"(?<![\w.+-])"
@@ -32,9 +33,12 @@ class ContactFilter:
         r"""
         (?<!\d)
         (?:
+            # Tổng đài, ví dụ 1900.05.55.59
+            1900(?:[\s.\-]*\d{2}){3}|
+
             # Số bàn có mã vùng trong ngoặc:
             # (028) 3835 4266
-            \(\s*0?\d{2,3}\s*\)[\s.\-]*\d{3,4}[\s.\-]*\d{3,4}|
+            \(\s*0?\d{2,3}\s*\)(?:[\s.\-]*\d{2,4}){2,3}|
 
             # Số Việt Nam:
             # 0903 123 456
@@ -83,6 +87,15 @@ class ContactFilter:
         re.IGNORECASE | re.UNICODE | re.VERBOSE,
     )
 
+    CONTACT_DIRECTORY_HEADER_PATTERN = re.compile(
+        r"^\s*(?:danh\s+mục|danh\s+sách)\s+(?:số\s+)?(?:điện\s+thoại|liên\s+hệ)\b",
+        re.IGNORECASE | re.UNICODE,
+    )
+    CONTACT_DIRECTORY_END_PATTERN = re.compile(
+        r"^\s*(?:LƯU\s+Ý|CẢNH\s+BÁO|KHUYẾN\s+CÁO|NỘI\s+QUY)\b",
+        re.IGNORECASE | re.UNICODE,
+    )
+
     CONTACT_KEYWORD_PATTERN = re.compile(
         r"""
         \b
@@ -101,7 +114,15 @@ class ContactFilter:
             return ""
 
         normalized=unicodedata.normalize("NFKC",text,)
-        normalized=(normalized.replace("\u00a0"," ").replace("\u200b","").replace("\ufeff",""))
+        normalized=(
+            normalized
+            .replace("\u00a0"," ")
+            .replace("\u200b","")
+            .replace("\ufeff","")
+            # Glyph từ font Symbol/Wingdings trong PDF nguồn.
+            .replace("\uf0b7","•")
+            .replace("\uf0e5","∑")
+        )
         lines=[]
 
         for line in normalized.splitlines():
@@ -109,7 +130,24 @@ class ContactFilter:
 
             if clean_line:
                 lines.append(clean_line)
-        return "\n".join(lines)
+
+        result="\n".join(lines)
+        # Hai signature công thức bị PyMuPDF làm vỡ theo thứ tự glyph
+        return ContactFilter.repair_known_formula_layouts(result)
+
+    @staticmethod
+    def repair_known_formula_layouts(text:str):
+        result=text
+        result=result.replace(
+            "N\n∑\nn. a A\ni i\n= = N\n1 i\n∑\nn\ni\nTrong đó:\n=\n1 i",
+            "A = (∑ từ i=1 đến N của n_i × a_i) / "
+            "(∑ từ i=1 đến N của n_i)\nTrong đó:",
+        )
+        result=result.replace(
+            "N\ni ∑\nr R\n= = 1\ni\nN\nTrong đó:",
+            "R = (∑ từ i=1 đến N của r_i) / N\nTrong đó:",
+        )
+        return result
 
     @classmethod
     def _first_non_empty_line(cls, text: str):
@@ -159,6 +197,20 @@ class ContactFilter:
             return False
         
         return bool(self.CONTACT_HEADER_PATTERN.search(first_line))
+
+    def is_contact_directory_header(self,block:RichBlock):
+        first_line=self._first_non_empty_line(block.text)
+        return bool(
+            first_line
+            and self.CONTACT_DIRECTORY_HEADER_PATTERN.search(first_line)
+        )
+
+    def is_contact_directory_end(self,block:RichBlock):
+        first_line=self._first_non_empty_line(block.text)
+        return bool(
+            first_line
+            and self.CONTACT_DIRECTORY_END_PATTERN.search(first_line)
+        )
     
     def has_contact_keyword(self,block:RichBlock,zone:Optional[ZoneType]=None):
         del zone
@@ -200,7 +252,9 @@ class ContactFilter:
         clause: Optional[str] = None,
         point: Optional[str] = None,
         source_file: Optional[str] = None,
-        chunk_index: Optional[int] = None
+        chunk_index: Optional[int] = None,
+        allow_contextual_signal: bool = False,
+        max_raw_chars: Optional[int] = None,
     ):
         if not blocks:
             raise ValueError("Không thể tạo Contact Chunk từ danh sách block rỗng")
@@ -216,7 +270,15 @@ class ContactFilter:
                 f"{sorted(page_numbers)}"
             )
         
-        if not self.contains_contact_signal(blocks,inside_contact_group=True,):
+        has_strong_signal=self.contains_contact_signal(
+            blocks,
+            inside_contact_group=True,
+        )
+        has_contextual_signal=(
+            allow_contextual_signal
+            and any(self.has_contact_keyword(block) for block in blocks)
+        )
+        if not (has_strong_signal or has_contextual_signal):
             raise ValueError("Contact Chunk phải chứa ít nhất một email, số điện thoại hoặc website")
 
         raw_parts=self._deduplicate_consecutive([block.text for block in blocks if block.text and block.text.strip()])
@@ -226,10 +288,18 @@ class ContactFilter:
         
         raw_content="\n".join(raw_parts)
 
-        if len(raw_content) > self.MAX_CONTACT_RAW_CHARS:
+        effective_max=(
+            self.MAX_CONTACT_RAW_CHARS
+            if max_raw_chars is None
+            else int(max_raw_chars)
+        )
+        if effective_max<1:
+            raise ValueError("max_raw_chars phải >= 1")
+
+        if len(raw_content) > effective_max:
             raise ValueError(
                 "Contact Card vượt quá giới hạn "
-                f"{self.MAX_CONTACT_RAW_CHARS} ký tự "
+                f"{effective_max} ký tự "
                 f"({len(raw_content)} ký tự). "
                 "Chunker phải chia contact group trước khi build."
             )

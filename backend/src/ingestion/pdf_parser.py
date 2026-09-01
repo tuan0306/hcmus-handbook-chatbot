@@ -1,7 +1,6 @@
 from dataclasses import dataclass
-from typing import List, Dict, Any, Tuple, Optional
+from typing import List, Dict, Any, Tuple
 import fitz
-import re
 from collections import Counter
 
 @dataclass
@@ -35,18 +34,6 @@ class RichBlock:
     def y1(self):
         return self.bbox[3]
 
-    def to_dict(self):
-        return {
-            "text": self.text,
-            "page_num": self.page_num,
-            "bbox": self.bbox,
-            "max_font_size": self.max_font_size,
-            "bold_char_ratio": self.bold_char_ratio,
-            "is_full_bold": self.is_full_bold,
-            "first_line_is_bold": self.first_line_is_bold,
-            "is_uppercase": self.is_uppercase
-        }
-
     def __repr__(self):
         snippet = self.text[:30] + "..." if len(self.text) > 30 else self.text
         bold_tag = "FULL_BOLD" if self.is_full_bold else (f"BOLD:{self.bold_char_ratio:.1f}" if self.bold_char_ratio > 0 else "REGULAR")
@@ -57,6 +44,25 @@ class PDFParser:
         self.pdf_path=pdf_path
         self.doc=fitz.open(pdf_path)
         self.header_footer_blacklist=set()
+
+    @staticmethod
+    def is_page_number_line(text, bbox, page_height, footer_margin=70.0):
+        #Nhận diện số trang thuần số nằm trong vùng footer.
+
+        normalized=str(text).strip()
+        if not normalized.isdigit() or len(normalized)>4:
+            return False
+
+        try:
+            _,y0,_,y1=(float(value) for value in bbox[:4])
+            height=float(page_height)
+        except (TypeError,ValueError,IndexError):
+            return False
+
+        if height<=0:
+            return False
+
+        return y0>=height-footer_margin or y1>=height-50.0
     
     def build_header_footer_blacklist(self,threshold_pages=15):
         line_counter=Counter()
@@ -129,6 +135,7 @@ class PDFParser:
     def extract_rich_blocks_from_page(self,page:fitz.Page,page_num,apply_column_sort=False):
         page_dict=page.get_text("dict")
         page_width=page.rect.width
+        page_height=page.rect.height
         raw_blocks=page_dict.get("blocks",[])
         extracted_blocks=[]
 
@@ -174,6 +181,13 @@ class PDFParser:
                     line_text_parts.append(span_text)
                 
                 line_full_text="".join(line_text_parts).strip()
+
+                if self.is_page_number_line(
+                    line_full_text,
+                    l.get("bbox",b.get("bbox",(0,0,0,0))),
+                    page_height,
+                ):
+                    continue
 
                 # Bỏ qua nếu dòng này nằm trong blacklist Header/Footer
                 if line_full_text in self.header_footer_blacklist:

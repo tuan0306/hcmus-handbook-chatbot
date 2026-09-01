@@ -459,11 +459,3 @@ def test_pipeline_groups_adjacent_multi_page_table_and_restores_header():
     assert second.table_columns == columns
     assert "| STT | Nội dung vi phạm | Hình thức xử lý |" in second.raw_content
     assert "| 2 | Vi phạm lần hai | Cảnh cáo |" in second.raw_content
-
-
-if __name__ == "__main__":
-    print("BẮT ĐẦU KIỂM THỬ MODULE TABLE EXTRACTOR (table_extractor.py)")
-    
-    raise SystemExit(pytest.main([__file__,"-v","-s",]))
-    
-    print("   TẤT CẢ UNIT & INTEGRATION TEST CHO TABLE EXTRACTOR ĐÃ PASS 100%!")

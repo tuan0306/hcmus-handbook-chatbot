@@ -177,6 +177,16 @@ class DeterministicTextSplitter:
                 break
 
             next_start=split_end-self.overlap_chars
+            if self.overlap_chars>0 and next_start>start:
+                # Lùi tối đa 40 ký tự về whitespace gần nhất
+                boundary_search_start=max(start+1,next_start-40)
+                boundary=max(
+                    text.rfind(" ",boundary_search_start,next_start+1),
+                    text.rfind("\n",boundary_search_start,next_start+1),
+                    text.rfind("\t",boundary_search_start,next_start+1),
+                )
+                if boundary>=boundary_search_start:
+                    next_start=boundary+1
             if next_start<=start:
                 next_start=split_end
 
@@ -192,13 +202,22 @@ class IngestionPipeline:
         r"^(?:bảng(?:\s+\d+(?:\.\d+)*)?|\d+(?:\.\d+)*[.)])\s+",
         re.IGNORECASE | re.UNICODE,
     )
+    NON_DESCRIPTIVE_TABLE_TITLE_PATTERN=re.compile(
+        r"^(?:[a-zđ]|\d+)[.)]$",
+        re.IGNORECASE|re.UNICODE,
+    )
+    NON_CONTENT_LABEL_PATTERN=re.compile(
+        r"^TRÍCH\s+LƯỢC$",
+        re.IGNORECASE|re.UNICODE,
+    )
 
     def __init__(self,pdf_path,min_chunk_chars:int=700,max_chunk_chars:int=1000,overlap_chars:int=120,
     parser: Optional[PDFParser] = None,
     zone_detector: Optional[ZoneDetector] = None,
     state_machine: Optional[AdaptiveStateMachine] = None,
     contact_filter: Optional[ContactFilter] = None,
-    table_extractor: Optional[TableExtractor] = None):
+    table_extractor: Optional[TableExtractor] = None,
+    excluded_pages: Optional[dict[int,str]] = None):
 
         self.pdf_path=Path(pdf_path)
         if parser is None and not self.pdf_path.exists():
@@ -210,6 +229,14 @@ class IngestionPipeline:
         self.state_machine = state_machine or AdaptiveStateMachine()
         self.contact_filter = contact_filter or ContactFilter()
         self.table_extractor = table_extractor or TableExtractor()
+        self.excluded_pages={
+            int(page_num):str(reason).strip()
+            for page_num,reason in (excluded_pages or {}).items()
+        }
+        if any(page_num<1 for page_num in self.excluded_pages):
+            raise ValueError("excluded_pages chỉ được chứa page number >= 1")
+        if any(not reason for reason in self.excluded_pages.values()):
+            raise ValueError("Mỗi excluded page phải có lý do không rỗng")
 
         self.text_splitter=DeterministicTextSplitter(
             min_chars=min_chunk_chars,
@@ -223,6 +250,7 @@ class IngestionPipeline:
         self._body_zone:Optional[ZoneType] = None
 
         self._contact_entries:list[PendingContactEntry] = []
+        self._contact_directory_active=False
         self._last_table_context: Optional[TableGroupContext] = None
     
     @property
@@ -252,6 +280,7 @@ class IngestionPipeline:
         self._body_zone = None
 
         self._contact_entries = []
+        self._contact_directory_active=False
         self._last_table_context = None
 
         self.zone_detector.reset()
@@ -402,7 +431,25 @@ class IngestionPipeline:
         if self._body_state is None or self._body_zone is None:
             raise RuntimeError("Body buffer có dữ liệu nhưng thiếu state hoặc zone")
         
-        joined_text,spans=self._join_segments(self._body_segments)
+        repaired_segments:list[TextSegment]=[]
+        for segment in self._body_segments:
+            if repaired_segments and repaired_segments[-1].page_num==segment.page_num:
+                previous=repaired_segments.pop()
+                repaired_segments.append(TextSegment(
+                    text=f"{previous.text}\n{segment.text}",
+                    page_num=segment.page_num,
+                ))
+            else:
+                repaired_segments.append(segment)
+
+        repaired_segments=[
+            TextSegment(
+                text=self.contact_filter.repair_known_formula_layouts(segment.text),
+                page_num=segment.page_num,
+            )
+            for segment in repaired_segments
+        ]
+        joined_text,spans=self._join_segments(repaired_segments)
 
         text_slices=self.text_splitter.split(joined_text)
 
@@ -435,6 +482,8 @@ class IngestionPipeline:
 
         normalized_text=self.contact_filter.normalize_text(text)
         if not normalized_text:
+            return
+        if self.NON_CONTENT_LABEL_PATTERN.fullmatch(normalized_text):
             return
         
         if page_num<1:
@@ -533,7 +582,19 @@ class IngestionPipeline:
 
         blocks=[entry.block for entry in entries]
 
-        contains_signals=self.contact_filter.contains_contact_signal(blocks,inside_contact_group=True)
+        contains_signals=(
+            self.contact_filter.contains_contact_signal(
+                blocks,
+                inside_contact_group=True,
+            )
+            or (
+                self._contact_directory_active
+                and any(
+                    self.contact_filter.has_contact_keyword(block)
+                    for block in blocks
+                )
+            )
+        )
 
         if not contains_signals:
             self._fallback_contact_to_body(entries)
@@ -553,6 +614,12 @@ class IngestionPipeline:
                 point=first.state.point,
                 source_file=self.source_file,
                 chunk_index=self._next_chunk_index(),
+                allow_contextual_signal=self._contact_directory_active,
+                max_raw_chars=(
+                    self.contact_filter.MAX_CONTACT_DIRECTORY_RAW_CHARS
+                    if self._contact_directory_active
+                    else self.contact_filter.MAX_CONTACT_RAW_CHARS
+                ),
             )
         except ValueError:
             # Không làm mất dữ liệu nếu heuristic gom nhóm chưa phù hợp
@@ -567,7 +634,8 @@ class IngestionPipeline:
         block: RichBlock,
         zone: ZoneType,
         state: DocumentState,
-        body_text: str
+        body_text: str,
+        force_contact: bool=False,
     ):
         # Điều phối một block vào contact buffer hoặc body buffer
         entry=PendingContactEntry(
@@ -580,8 +648,13 @@ class IngestionPipeline:
         is_header=self.contact_filter.is_contact_header(block,zone=zone)
         is_candidate=self.contact_filter.is_contact_candidate(block,zone=zone,inside_contact_group=bool(self._contact_entries))
 
+        effective_max=(
+            self.contact_filter.MAX_CONTACT_DIRECTORY_RAW_CHARS
+            if force_contact
+            else self.contact_filter.MAX_CONTACT_RAW_CHARS
+        )
         block_size=len(self.contact_filter.normalize_text(block.text))
-        fits_atomic_contact=(block_size<=self.contact_filter.MAX_CONTACT_RAW_CHARS)
+        fits_atomic_contact=(block_size<=effective_max)
 
         if self._contact_entries:
             can_continue=(fits_atomic_contact and self._is_contact_continuation(entry))
@@ -589,12 +662,12 @@ class IngestionPipeline:
                 proposed_entries=self._contact_entries+[entry]
                 proposed_size=self._contact_raw_size(proposed_entries)
 
-                if proposed_size<=self.contact_filter.MAX_CONTACT_RAW_CHARS:
+                if proposed_size<=effective_max:
                     self._contact_entries.append(entry)
                     return
             self._flush_contact()
         
-        if fits_atomic_contact and (is_header or is_candidate):
+        if fits_atomic_contact and (force_contact or is_header or is_candidate):
             self._flush_body()
             self._contact_entries=[entry]
             return
@@ -778,14 +851,23 @@ class IngestionPipeline:
         separator = cls._render_markdown_row(tuple("---" for _ in columns))
         return "\n".join((header, separator, *data_lines))
 
-    @staticmethod
-    def _table_title(event: TableEvent, state: DocumentState):
+    @classmethod
+    def _table_title(cls,event: TableEvent, state: DocumentState):
         if event.caption.strip():
-            return event.caption.splitlines()[0].strip()
+            caption_title=event.caption.splitlines()[0].strip()
+            first_alpha=next((char for char in caption_title if char.isalpha()),"")
+            starts_with_lowercase=bool(first_alpha and first_alpha.islower())
+            if (
+                not starts_with_lowercase
+                and not cls.NON_DESCRIPTIVE_TABLE_TITLE_PATTERN.fullmatch(caption_title)
+            ):
+                return caption_title
 
         for value in (state.point,state.clause,state.article,state.chapter,state.doc_title,):
             if value and value.strip():
-                return value.strip()
+                hierarchy_title=value.strip()
+                if not cls.NON_DESCRIPTIVE_TABLE_TITLE_PATTERN.fullmatch(hierarchy_title):
+                    return hierarchy_title
         return "Bảng"
 
     def _is_table_continuation(
@@ -917,18 +999,51 @@ class IngestionPipeline:
     def _handle_block(self,block:RichBlock):
         # Cập nhật zone, state rồi điều phối block
 
+        if (self._contact_directory_active and self.contact_filter.is_contact_directory_end(block)):
+            self._flush_contact()
+            self._flush_body()
+            self._contact_directory_active=False
+
         zone,zone_changed=self.zone_detector.update_zone(block)
 
         if zone_changed:
             self._flush_contact()
             self._flush_body()
         
+        previous_identity=self._state_identity(self.state_machine.state)
         state,body_text,_=self.state_machine.process_block(block,zone)
+        state_changed=(self._state_identity(state)!=previous_identity)
+
+        previous_doc=previous_identity[0]
+        is_title_continuation=bool(
+            previous_doc
+            and state.doc_title
+            and state.doc_title.startswith(previous_doc)
+        )
+        if (
+            self._contact_directory_active
+            and state_changed
+            and not body_text
+            and not is_title_continuation
+        ):
+            self._flush_contact()
+            self._contact_directory_active=False
+
+        if self.contact_filter.is_contact_directory_header(block):
+            self._flush_body()
+            self._contact_directory_active=True
+
+        # Tiêu đề danh bạ đã nằm đầy đủ trong header_prefix. Không đưa các
+        # block tiêu đề (kể cả continuation) vào raw contact content.
+        if self._contact_directory_active and not body_text:
+            return
+
         self._handle_contact_or_body(
             block=block,
             zone=zone,
             state=state,
-            body_text=body_text
+            body_text=body_text,
+            force_contact=self._contact_directory_active,
         )
 
     def _handle_caption_block(self, block: RichBlock):
@@ -982,6 +1097,12 @@ class IngestionPipeline:
         self.parser.build_header_footer_blacklist()
 
         for page_num,page in enumerate(self.parser.doc,start=1):
+            if page_num in self.excluded_pages:
+                self._flush_contact()
+                self._flush_body()
+                self._last_table_context=None
+                continue
+
             if self.parser.is_skip_page(page,page_num):
                 continue
 

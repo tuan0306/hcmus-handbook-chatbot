@@ -58,6 +58,17 @@ def test_unit_extract_signals():
     assert sig1["has_email"] is True, "Không bắt được Email hcmus.edu.vn"
     assert sig1["has_phone"] is True, "Không bắt được SĐT bàn (028) 6288 4499"
 
+    for landline in (
+        "(028) 38 355 272",
+        "(028) 62 884 499",
+        "(028) 6288 4499",
+    ):
+        assert filter_app.extract_signals(landline)["has_phone"], (
+            f"Không bắt được số điện thoại bàn: {landline}"
+        )
+
+    assert filter_app.extract_signals("1900.05.55.59")["has_phone"]
+
     # 2. SĐT di động & Website / Bare domain
     sig2 = filter_app.extract_signals("Hotline: 0968 918 018 - Website: https://hcmus.edu.vn/tuyen-sinh")
     assert sig2["has_phone"] is True, "Không bắt được SĐT di động 0968 918 018"
@@ -71,7 +82,36 @@ def test_unit_extract_signals():
     # 4. Văn bản quy định thông thường (Negative test)
     sig_neg = filter_app.extract_signals("Sinh viên phải tích lũy đủ số tín chỉ theo quy định của khóa học.")
     assert not any(sig_neg.values()), "Bắt nhầm tín hiệu trong văn bản thường!"
+
+    for non_phone in (
+        "MSSV 23123456",
+        "Quyết định số 1234 5678",
+        "Năm học 2025 - 2026",
+    ):
+        assert not filter_app.extract_signals(non_phone)["has_phone"], (
+            f"Bắt nhầm số điện thoại trong: {non_phone}"
+        )
     print("PASS Unit 2: Nhận diện tín hiệu Regex (Email, SĐT, Website, Header, Keyword)")
+
+
+def test_normalize_pdf_symbol_glyphs_and_contact_directory_boundaries():
+    filter_app=ContactFilter()
+
+    assert filter_app.normalize_text("\uf0b7 Mục một\n\uf0e5 ni") == "• Mục một\n∑ ni"
+    assert filter_app.is_contact_directory_header(
+        create_mock_block("DANH MỤC ĐIỆN THOẠI CÁC ĐƠN VỊ")
+    )
+    assert filter_app.is_contact_directory_end(
+        create_mock_block("LƯU Ý SINH VIÊN VỀ AN TOÀN")
+    )
+
+    broken_average=(
+        "N\n\uf0e5\nn. a A\ni i\n= = N\n1 i\n\uf0e5\nn\ni\n"
+        "Trong đó:\n=\n1 i"
+    )
+    assert filter_app.normalize_text(broken_average).startswith(
+        "A = (∑ từ i=1 đến N của n_i × a_i)"
+    )
 
 
 def test_unit_is_contact_candidate():
@@ -285,21 +325,3 @@ def test_integration_real_pdf_contact_cards():
         print(f"    Raw content snippet: {repr(chk.raw_content[:70])}")
 
     print("PASS Integration Test: Quét PDF thật & sinh Contact Chunks hợp lệ 100%")
-
-def run_all_tests():
-    print(" \nBẮT ĐẦU KIỂM THỬ CHUYÊN SÂU CONTACT FILTER & SCHEMA  ")
-
-    test_unit_normalize_and_first_line()
-    test_unit_extract_signals()
-    test_unit_is_contact_candidate()
-    test_unit_deduplicate_consecutive()
-    test_unit_build_contact_chunk_success()
-    test_unit_build_contact_chunk_exceptions()
-    test_unit_schema_multi_page_metadata()
-    test_integration_real_pdf_contact_cards()
-
-    print("\nTẤT CẢ UNIT & INTEGRATION TEST CONTACT FILTER ĐÃ PASS 100%!\n")
-
-
-if __name__ == "__main__":
-    run_all_tests()
