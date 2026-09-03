@@ -1,0 +1,16 @@
+{
+  "gold_set_id": "hcmus-handbook-retrieval",
+  "gold_set_version": "1.0.0",
+  "gold_schema_version": "1.0.0",
+  "corpus_schema_version": "1.0.0",
+  "corpus_ingestion_version": "1.0.0",
+  "corpus_chunks_sha256": "1b839efae1c45d427881fe9339ab25808b7f532cf2e54c99633ec67f000fc4f5",
+  "source_sha256": "9481c8545f68025800d4b3f4e173752b9731ce451b1c98a42a2cd4e748ba2a28",
+  "query_count": 60,
+  "created_at": "2026-09-02T15:38:17.986716Z",
+  "updated_at": "2026-09-03T04:00:52.105264Z",
+  "review_status": "approved",
+  "reviewer": "user",
+  "review_timestamp": "2026-09-03T04:00:52.105264Z",
+  "notes": "Approved by the user after Batch A human review and final confirmation of the Codex-assisted corpus/PDF source audit for Batches B-D. This immutable gold set is the retrieval benchmark baseline."
+}

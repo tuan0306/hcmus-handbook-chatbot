@@ -67,6 +67,7 @@ pipeline.md
 data/raw/*.pdf
 data/processed/*
 !data/processed/.gitkeep
+.pytest_tmp
 !data/raw/STSV2025_ONLINE.pdf
 
 # 5. Testing & RAG Evaluation (Ragas / Pytest)
