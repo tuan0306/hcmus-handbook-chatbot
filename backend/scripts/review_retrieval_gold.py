@@ -11,9 +11,6 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-# When a script is executed by path, Python adds ``backend/scripts`` rather
-# than ``backend`` to sys.path. Bootstrap the application root before importing
-# the ``src`` package so the documented ``python scripts/...`` command works.
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = BACKEND_DIR.parent
 

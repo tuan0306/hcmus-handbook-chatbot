@@ -68,6 +68,8 @@ data/raw/*.pdf
 data/processed/*
 !data/processed/.gitkeep
 .pytest_tmp
+data/evaluation/embedding_benchmark.json
+data/evaluation/embedding_failures.jsonl
 !data/raw/STSV2025_ONLINE.pdf
 
 # 5. Testing & RAG Evaluation (Ragas / Pytest)
