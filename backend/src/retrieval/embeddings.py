@@ -9,6 +9,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Literal,
+    Mapping,
     Optional,
     Protocol,
     Sequence,
@@ -465,7 +466,9 @@ class SentenceTransformerEmbeddingAdapter:
         except Exception:
             return ()
         
-        if not isinstance(encoded, dict):
+        # Hugging Face tokenizer thường trả BatchEncoding, một Mapping
+        # tương thích dict nhưng không nhất thiết là instance của dict.
+        if not isinstance(encoded, Mapping):
             return ()
 
         lengths=encoded.get("length")

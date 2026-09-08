@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import UserDict
 from dataclasses import FrozenInstanceError
 from typing import Any, Sequence
 
@@ -40,6 +41,13 @@ class FakeTokenizer:
             "length": lengths,
             "input_ids": [list(range(length)) for length in lengths],
         }
+
+
+class MappingTokenizer(FakeTokenizer):
+    """Mô phỏng Hugging Face BatchEncoding không kế thừa trực tiếp dict."""
+
+    def __call__(self, texts: list[str], **kwargs: Any) -> UserDict[str, Any]:
+        return UserDict(super().__call__(texts, **kwargs))
 
 
 class FakeSentenceTransformer:
@@ -515,6 +523,20 @@ class TestSentenceTransformerEncoding:
         assert tokenizer_call["padding"] is False
         assert tokenizer_call["truncation"] is False
         assert tokenizer_call["return_length"] is True
+
+    def test_accepts_mapping_tokenizer_output_like_batch_encoding(self) -> None:
+        tokenizer = MappingTokenizer()
+        adapter = make_adapter(
+            model=FakeSentenceTransformer(
+                max_seq_length=5,
+                tokenizer=tokenizer,
+            )
+        )
+
+        result = adapter.encode_documents(["một hai ba bốn"])
+
+        assert result.stats.maximum_input_tokens == 7
+        assert result.stats.truncated_text_count == 1
 
     def test_tokenizer_failure_does_not_fail_embedding(self) -> None:
         adapter = make_adapter(
