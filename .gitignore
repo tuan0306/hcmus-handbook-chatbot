@@ -72,6 +72,8 @@ data/evaluation/query_embeddings.meta.json
 data/evaluation/query_embeddings.npz
 data/evaluation/embedding_benchmark.json
 data/evaluation/embedding_failures.jsonl
+data/evaluation/dense_parity_failures.jsonl
+data/evaluation/dense_parity_report.json
 !data/raw/STSV2025_ONLINE.pdf
 
 # 5. Testing & RAG Evaluation (Ragas / Pytest)
