@@ -665,7 +665,7 @@ class CollectionVerification:
 class AliasPromotionResult:
     alias_name:str
     previous_collection:Optional[str]
-    target_collection:str
+    target_collection:Optional[str]
     changed:bool
 
 class QdrantVectorStore:
@@ -1502,12 +1502,60 @@ class QdrantVectorStore:
     def rollback_alias(
         self,
         *,
-        previous_collection:str,
+        previous_collection:Optional[str],
         alias_name:str=DEFAULT_ALIAS_NAME
     )->AliasPromotionResult:
         """
-        Rollback rõ target.
+        Rollback alias về collection trước đó hoặc trạng thái chưa tồn tại.
         """
+
+        if previous_collection is None:
+            normalized_alias = _normalize_name(
+                alias_name,
+                field_name="alias_name",
+            )
+            current_collection = self.resolve_alias(normalized_alias)
+
+            if current_collection is None:
+                return AliasPromotionResult(
+                    alias_name=normalized_alias,
+                    previous_collection=None,
+                    target_collection=None,
+                    changed=False,
+                )
+
+            try:
+                self._client.update_collection_aliases(
+                    change_aliases_operations=[
+                        models.DeleteAliasOperation(
+                            delete_alias=models.DeleteAlias(
+                                alias_name=normalized_alias
+                            )
+                        )
+                    ]
+                )
+            except Exception as exc:
+                raise AliasPromotionError(
+                    "Không thể rollback alias về trạng thái "
+                    f"chưa tồn tại: alias={normalized_alias!r}, "
+                    f"current={current_collection!r}: {exc}"
+                ) from exc
+
+            resolved_target = self.resolve_alias(normalized_alias)
+
+            if resolved_target is not None:
+                raise AliasPromotionError(
+                    "Alias vẫn tồn tại sau rollback: "
+                    f"alias={normalized_alias!r}, "
+                    f"actual={resolved_target!r}."
+                )
+
+            return AliasPromotionResult(
+                alias_name=normalized_alias,
+                previous_collection=current_collection,
+                target_collection=None,
+                changed=True,
+            )
 
         return self.promote_alias(
             alias_name=alias_name,

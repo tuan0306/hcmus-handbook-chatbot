@@ -750,6 +750,28 @@ class TestVerificationAndAliases:
         assert rollback.changed
         assert store.resolve_alias()==old_collection
 
+    def test_rollback_first_promotion_removes_alias(self) -> None:
+        store, _, _ = self._seed_one_point()
+        promoted = store.promote_alias(expected_point_count=1)
+
+        rollback = store.rollback_alias(
+            previous_collection=promoted.previous_collection,
+        )
+
+        assert rollback.changed is True
+        assert rollback.previous_collection == store.collection_name
+        assert rollback.target_collection is None
+        assert store.resolve_alias() is None
+
+    def test_rollback_absent_alias_to_absent_is_noop(self) -> None:
+        store, _, _ = self._seed_one_point()
+
+        rollback = store.rollback_alias(previous_collection=None)
+
+        assert rollback.changed is False
+        assert rollback.previous_collection is None
+        assert rollback.target_collection is None
+
     def test_switch_alias_is_one_atomic_client_call(self) -> None:
         store,fake,chunk=self._seed_one_point()
         old_collection="hcmus_handbook_previous"
