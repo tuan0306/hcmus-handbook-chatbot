@@ -340,7 +340,7 @@ def _optional_non_negative_int(
     return _require_non_negative_int(value, field_name=field_name)
 
 
-def _map_search_hit(hit: SearchHit, *, rank: int) -> RetrievedChunk:
+def map_search_hit(hit: SearchHit, *, rank: int) -> RetrievedChunk:
     """Map validated vector-store hit sang domain retrieval result."""
 
     if not isinstance(hit, SearchHit):
@@ -535,7 +535,7 @@ class DenseRetriever:
             )
             if canonical_id in seen_ids:
                 continue
-            mapped = _map_search_hit(raw_hit, rank=len(mapped_hits) + 1)
+            mapped = map_search_hit(raw_hit, rank=len(mapped_hits) + 1)
             seen_ids.add(mapped.chunk_id)
             mapped_hits.append(mapped)
 

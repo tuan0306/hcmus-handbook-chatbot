@@ -76,6 +76,8 @@ data/evaluation/dense_parity_failures.jsonl
 data/evaluation/dense_parity_report.json
 data/evaluation/dense_retrieval_a0_failures.jsonl
 data/evaluation/dense_retrieval_a0.json
+data/evaluation/table_expansion_a1_failures.jsonl
+data/evaluation/table_expansion_a1.json
 !data/raw/STSV2025_ONLINE.pdf
 
 # 5. Testing & RAG Evaluation (Ragas / Pytest)

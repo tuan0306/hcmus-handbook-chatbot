@@ -68,6 +68,7 @@ class QdrantConnectionConfig:
     prefer_grpc: bool=False
 
     def __post_init__(self):
+        """Chuẩn hóa và kiểm tra các tham số kết nối Qdrant."""
         if not isinstance(self.url,str):
             raise VectorStoreConfigurationError(
                 "Qdrant URL phải là string."
@@ -102,6 +103,7 @@ class QdrantConnectionConfig:
         object.__setattr__(self,"timeout_seconds",float(self.timeout_seconds))
     
     def build_client(self)->QdrantClient:
+        """Khởi tạo QdrantClient từ cấu hình kết nối đã kiểm tra."""
         kwargs:dict[str,Any]={
             "url":self.url,
             "timeout":self.timeout_seconds,
@@ -121,6 +123,7 @@ class PayloadIndexSpec:
     field_schema: models.PayloadSchemaType
 
     def __post_init__(self):
+        """Chuẩn hóa tên field và kiểm tra kiểu payload index."""
         if not isinstance(self.field_name,str):
             raise VectorStoreConfigurationError(
                 "Payload index field_name phải là string."
@@ -150,6 +153,7 @@ DEFAULT_PAYLOAD_INDEXES:tuple[PayloadIndexSpec,...]=(
 )
 
 def _normalize_name(value: str,*,field_name: str,):
+    """Chuẩn hóa một tên bắt buộc và từ chối chuỗi rỗng."""
     if not isinstance(value, str):
         raise VectorStoreConfigurationError(
             f"{field_name} phải là string."
@@ -165,6 +169,7 @@ def _normalize_name(value: str,*,field_name: str,):
     return normalized
 
 def _validate_sha256(value:str,*,field_name:str):
+    """Kiểm tra và chuẩn hóa chuỗi SHA-256 hexadecimal."""
     if not isinstance(value,str):
         raise VectorStoreConfigurationError(f"{field_name} phải là string.")
     
@@ -181,6 +186,7 @@ def _validate_sha256(value:str,*,field_name:str):
     return normalized
 
 def _safe_collection_component(value:str):
+    """Chuyển một thành phần tên collection về định dạng Qdrant an toàn."""
     normalized=value.strip().lower()
     normalized=normalized.replace(".","_")
     normalized=_SAFE_NAME_PATTERN.sub("_",normalized)
@@ -192,10 +198,12 @@ def _safe_collection_component(value:str):
     return normalized
 
 def _safe_model_component(model_name: str) -> str:
+    """Lấy tên model cuối đường dẫn làm thành phần collection an toàn."""
     model_leaf = model_name.rsplit("/", maxsplit=1)[-1]
     return _safe_collection_component(model_leaf)
 
 def _validate_positive_int(value:int,*,field_name:str)->None:
+    """Yêu cầu giá trị là số nguyên dương và không phải boolean."""
     if (
         isinstance(value,bool)
         or not isinstance(value,int)
@@ -206,6 +214,7 @@ def _validate_positive_int(value:int,*,field_name:str)->None:
         )
 
 def _validate_non_negative_int(value:int,*,field_name:str)->None:
+    """Yêu cầu giá trị là số nguyên không âm và không phải boolean."""
     if (
         isinstance(value,bool)
         or not isinstance(value,int)
@@ -222,6 +231,7 @@ def _validate_vector_matrix(
     expected_dimension: int,
     require_normalized: bool,
 ) -> NDArray[np.float32]:
+    """Kiểm tra shape, giá trị hữu hạn và norm của một vector matrix."""
     try:
         matrix = np.asarray(vectors,
             dtype=np.float32,)
@@ -280,6 +290,7 @@ def _validate_vector_matrix(
     return np.ascontiguousarray(matrix,dtype=np.float32,)
 
 def _normalize_uuid(value: str,*,field_name: str,):
+    """Chuẩn hóa UUID về canonical string hoặc báo lỗi payload."""
     try:
         return str(UUID(str(value).strip()))
     except (TypeError, ValueError, AttributeError) as exc:
@@ -294,6 +305,7 @@ def _validate_dense_vector(
     require_normalized: bool,
     context: str,
 ) -> tuple[float, ...]:
+    """Kiểm tra một dense vector trước khi gửi tới Qdrant."""
     if isinstance(vector, (str, bytes)):
         raise PointValidationError(f"{context}: vector không được là string/bytes.")
 
@@ -386,10 +398,12 @@ def _validate_json_payload(value: Any,*,context: str,path: str = "payload") -> N
     )
 
 def _batched(items:Sequence[VectorPoint],batch_size:int)->Iterator[tuple[VectorPoint,...]]:
+    """Chia tuần tự VectorPoint thành các batch có kích thước giới hạn."""
     for start in range(0,len(items),batch_size):
         yield tuple(items[start:start+batch_size])
 
 def _extract_named_vector(raw_vectors:Any,*,vector_name:str):
+    """Đọc một named vector từ response Qdrant và chuẩn hóa thành tuple."""
     if raw_vectors is None:
         return None
     
@@ -410,6 +424,7 @@ def _extract_named_vector(raw_vectors:Any,*,vector_name:str):
         ) from exc
 
 def _record_to_search_hit(record:Any,*,vector_name:str)->SearchHit:
+    """Chuyển Qdrant record không có search score thành SearchHit."""
     payload=(
         dict(record.payload)
         if record.payload is not None
@@ -427,6 +442,7 @@ def _record_to_search_hit(record:Any,*,vector_name:str)->SearchHit:
     )
 
 def _scored_point_to_search_hit(point: Any,*,vector_name: str) -> SearchHit:
+    """Chuyển Qdrant scored point thành SearchHit có score và payload."""
     payload = (
         dict(point.payload)
         if point.payload is not None
@@ -444,6 +460,7 @@ def _scored_point_to_search_hit(point: Any,*,vector_name: str) -> SearchHit:
     )
 
 def _safe_optional_int(value: Any) -> int:
+    """Tạo sort key integer an toàn; giá trị sai kiểu được xếp cuối."""
     if isinstance(value, bool):
         return 2**63 - 1
 
@@ -479,6 +496,7 @@ class CollectionContract:
     payload_indexes:tuple[PayloadIndexSpec,...]=(DEFAULT_PAYLOAD_INDEXES)
 
     def __post_init__(self):
+        """Kiểm tra toàn bộ collection, embedding và payload-index contract."""
         required_text_fields=(
             "collection_prefix",
             "corpus_schema_version",
@@ -553,6 +571,7 @@ class CollectionContract:
 
     @property
     def collection_name(self):
+        """Sinh tên physical collection deterministic từ corpus và model."""
         prefix=_safe_collection_component(self.collection_prefix)
         schema=_safe_collection_component(self.corpus_schema_version)
         model=_safe_model_component(self.embedding_model)
@@ -598,6 +617,7 @@ class CollectionContract:
         on_disk_vectors: bool = False,
         payload_indexes: Sequence[PayloadIndexSpec] = (DEFAULT_PAYLOAD_INDEXES),
     )->"CollectionContract":
+        """Tạo collection contract từ ingestion manifest và embedding spec."""
 
         if embedding_spec.revision is None:
             raise VectorStoreConfigurationError(
@@ -639,6 +659,7 @@ class VectorPoint:
     payload: Mapping[str,Any]
 
     def to_qdrant(self,*,vector_name:str)->models.PointStruct:
+        """Chuyển point nội bộ thành Qdrant PointStruct dùng named vector."""
         return models.PointStruct(
             id=self.point_id,
             vector={vector_name:list(self.vector)},
@@ -682,6 +703,7 @@ class QdrantVectorStore:
         connection:Optional[QdrantConnectionConfig]=None,
         client:Optional[QdrantClient]=None
     ):
+        """Khởi tạo store từ contract và connection hoặc client được inject."""
         if not isinstance(contract,CollectionContract):
             raise VectorStoreConfigurationError(
                 "contract phải là CollectionContract."
@@ -702,17 +724,21 @@ class QdrantVectorStore:
 
     @property
     def contract(self):
+        """Trả collection contract bất biến của store."""
         return self._contract
     
     @property
     def client(self):
+        """Trả Qdrant client đang được store sử dụng."""
         return self._client
     
     @property
     def collection_name(self):
+        """Trả tên physical collection deterministic trong contract."""
         return self._contract.collection_name
     
     def collection_exists(self,collection_name:Optional[str]=None):
+        """Kiểm tra physical collection hoặc alias có tồn tại trên Qdrant."""
         name=_normalize_name(collection_name or self.collection_name, field_name="collection_name")
 
         try:
@@ -788,6 +814,7 @@ class QdrantVectorStore:
             )
     
     def _assert_payload_contract(self,payload:Mapping[str,Any],*,context:str):
+        """Kiểm tra payload JSON-safe và khớp metadata contract của collection."""
         if not isinstance(payload, Mapping):
             raise PointValidationError(f"{context}: payload phải là mapping.")
         
@@ -1063,6 +1090,7 @@ class QdrantVectorStore:
         batch_size:int=DEFAULT_UPSERT_BATCH_SIZE,
         wait:bool=True
     ):
+        """Build VectorPoint từ Chunk/vector rồi upsert theo batch."""
         points=self.build_points(chunks=chunks,vectors=vectors)
         return self.upsert_points(
             points,
@@ -1077,6 +1105,7 @@ class QdrantVectorStore:
         exact:bool=True,
         collection_name:Optional[str]=None
     ):
+        """Đếm points trong collection hoặc alias với filter tùy chọn."""
         name=_normalize_name(collection_name or self.collection_name,field_name="collection_name")
         try:
             result=self._client.count(
@@ -1097,6 +1126,7 @@ class QdrantVectorStore:
         with_vectors:bool=False,
         collection_name: Optional[str] = None
     )->tuple[SearchHit,...]:
+        """Lấy points theo UUID và phục hồi đúng thứ tự ID đầu vào."""
         normalized_ids = tuple(
             _normalize_uuid(point_id,field_name="point_id")
             for point_id in point_ids
@@ -1196,6 +1226,7 @@ class QdrantVectorStore:
         with_vectors:bool=False,
         collection_name:Optional[str]=None
     )->tuple[tuple[SearchHit,...],Any]:
+        """Đọc một trang points bằng Qdrant scroll API."""
 
         _validate_positive_int(limit,field_name="limit")
 
@@ -1230,6 +1261,7 @@ class QdrantVectorStore:
         with_vectors:bool=False,
         collection_name:Optional[str]=None
     )->Iterator[SearchHit]:
+        """Duyệt toàn bộ scroll pages và chặn vòng lặp offset bất thường."""
 
         _validate_positive_int(page_size,field_name="page_size")
 
@@ -1262,6 +1294,7 @@ class QdrantVectorStore:
             offset=next_offset
         
     def get_table_siblings(self,table_group_id: str,*,collection_name: Optional[str] = None)->tuple[SearchHit,...]:
+        """Lấy và sắp thứ tự mọi table part thuộc cùng logical group."""
         normalized_group_id=_normalize_uuid(table_group_id,field_name="table_group_id")
 
         query_filter=models.Filter(
@@ -1384,6 +1417,7 @@ class QdrantVectorStore:
         return result
 
     def resolve_alias(self,alias_name:str=DEFAULT_ALIAS_NAME)->Optional[str]:
+        """Phân giải alias sang physical collection hoặc trả None nếu thiếu."""
         normalized_alias=_normalize_name(alias_name,field_name="alias_name")
 
         try:
