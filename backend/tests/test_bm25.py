@@ -22,6 +22,24 @@ def _config_payload(spec: Bm25Spec) -> dict[str, object]:
     return spec.config.model_dump(mode="json", exclude_none=True)
 
 
+class TestVietnameseSegmentation:
+    def test_factory_creates_correct_spec(self) -> None:
+        from src.retrieval.bm25 import Bm25Spec
+        from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSegmentationSpec
+        
+        spec = Bm25Spec.vietnamese_segmented()
+        assert spec.vector_name == "bm25_vi_seg"
+        assert isinstance(spec.segmentation, VietnameseSegmentationSpec)
+        
+        config = spec.config
+        from qdrant_client import models
+        assert config.tokenizer == models.TokenizerType.WHITESPACE
+        
+        payload = spec.contract_payload()
+        assert "segmentation" in payload
+        assert payload["vector_name"] == "bm25_vi_seg"
+
+
 class TestBm25SpecDefaults:
     """Khóa cấu hình mặc định an toàn cho corpus tiếng Việt."""
 

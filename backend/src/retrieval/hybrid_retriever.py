@@ -22,8 +22,11 @@ from src.retrieval.vector_store import (
 
 
 DEFAULT_HYBRID_LIMIT = 30
-DEFAULT_HYBRID_PREFETCH_LIMIT = 30
-DEFAULT_HYBRID_RRF_K = 60
+DEFAULT_HYBRID_DENSE_PREFETCH = 30
+DEFAULT_HYBRID_SPARSE_PREFETCH = 20
+DEFAULT_HYBRID_RRF_K = 3
+DEFAULT_HYBRID_DENSE_RRF_WEIGHT = 1.0
+DEFAULT_HYBRID_SPARSE_RRF_WEIGHT = 0.45
 
 
 class HybridRetrievalError(RuntimeError):
@@ -46,6 +49,7 @@ class HybridSearchStore(Protocol):
         sparse_limit: int = 30,
         limit: int = 30,
         rrf_k: int = 60,
+        rrf_weights: Optional[tuple[float, float]] = None,
         query_filter: Optional[models.Filter] = None,
         collection_name: Optional[str] = None,
     ) -> tuple[SearchHit, ...]:
@@ -55,12 +59,14 @@ class HybridSearchStore(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class HybridRetrievalConfig:
-    """Cấu hình bất biến của hybrid retrieval (A2)."""
+    """Production candidate S2: Vietnamese segmented BM25 + weighted native RRF."""
 
-    dense_prefetch: int = DEFAULT_HYBRID_PREFETCH_LIMIT
-    sparse_prefetch: int = DEFAULT_HYBRID_PREFETCH_LIMIT
+    dense_prefetch: int = DEFAULT_HYBRID_DENSE_PREFETCH
+    sparse_prefetch: int = DEFAULT_HYBRID_SPARSE_PREFETCH
     candidate_k: int = DEFAULT_HYBRID_LIMIT
     rrf_k: int = DEFAULT_HYBRID_RRF_K
+    dense_rrf_weight: float = DEFAULT_HYBRID_DENSE_RRF_WEIGHT
+    sparse_rrf_weight: float = DEFAULT_HYBRID_SPARSE_RRF_WEIGHT
     collection_name: str = DEFAULT_ALIAS_NAME
 
     def __post_init__(self) -> None:
@@ -69,6 +75,14 @@ class HybridRetrievalConfig:
             val = getattr(self, field)
             if isinstance(val, bool) or not isinstance(val, int) or val < 1:
                 raise HybridRetrievalValidationError(f"{field} phải là số nguyên dương.")
+
+        for field in ("dense_rrf_weight", "sparse_rrf_weight"):
+            val = getattr(self, field)
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                raise HybridRetrievalValidationError(f"{field} phải là số thực hữu hạn lớn hơn 0.")
+            val_float = float(val)
+            if not np.isfinite(val_float) or val_float <= 0.0:
+                raise HybridRetrievalValidationError(f"{field} phải là số thực hữu hạn lớn hơn 0.")
 
         if not isinstance(self.collection_name, str):
             raise HybridRetrievalValidationError("collection_name phải là string.")
@@ -153,6 +167,7 @@ class HybridRetriever:
                 sparse_limit=self._config.sparse_prefetch,
                 limit=self._config.candidate_k,
                 rrf_k=self._config.rrf_k,
+                rrf_weights=(float(self._config.dense_rrf_weight), float(self._config.sparse_rrf_weight)),
                 query_filter=query_filter,
                 collection_name=self._config.collection_name,
             )

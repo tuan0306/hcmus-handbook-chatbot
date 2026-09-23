@@ -79,6 +79,12 @@ data/evaluation/dense_retrieval_a0_failures.jsonl
 data/evaluation/dense_retrieval_a0.json
 data/evaluation/table_expansion_a1_failures.jsonl
 data/evaluation/table_expansion_a1.json
+data/evaluation/hybrid_s2_test1.json
+data/evaluation/hybrid_s2_test1_failures.jsonl
+data/evaluation/hybrid_s2_test_cap.json
+data/evaluation/hybrid_s2_test_cap_failures.jsonl
+data/evaluation/hybrid_retrieval_a2.json
+data/evaluation/hybrid_retrieval_a2_failures.jsonl
 !data/raw/STSV2025_ONLINE.pdf
 
 # 5. Testing & RAG Evaluation (Ragas / Pytest)

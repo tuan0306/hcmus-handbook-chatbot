@@ -20,6 +20,7 @@ from src.ingestion.schema import Chunk
 from src.retrieval.bm25 import Bm25Spec
 from src.retrieval.config import IngestionManifest
 from src.retrieval.embeddings import EmbeddingModelSpec
+from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSparsePreprocessor
 
 FloatVector=NDArray[np.float32]
 
@@ -220,6 +221,18 @@ def _validate_positive_int(value:int,*,field_name:str)->None:
         raise VectorStoreConfigurationError(
             f"{field_name} phải là số nguyên dương."
         )
+
+def _validate_positive_finite_float(value: object, *, field_name: str) -> float:
+    """Yêu cầu giá trị là số thực hữu hạn lớn hơn 0."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise VectorStoreConfigurationError(f"{field_name} phải là số hữu hạn lớn hơn 0.")
+        
+    normalized = float(value)
+    
+    if not math.isfinite(normalized) or normalized <= 0.0:
+        raise VectorStoreConfigurationError(f"{field_name} phải là số hữu hạn lớn hơn 0.")
+        
+    return normalized
 
 def _validate_non_negative_int(value:int,*,field_name:str)->None:
     """Yêu cầu giá trị là số nguyên không âm và không phải boolean."""
@@ -1073,6 +1086,10 @@ class QdrantVectorStore:
 
         seen_ids:set[str]=set()
         points:list[VectorPoint]=[]
+        
+        preprocessor = None
+        if self._contract.bm25_spec is not None and self._contract.bm25_spec.segmentation is not None:
+            preprocessor = VietnameseSparsePreprocessor(self._contract.bm25_spec.segmentation)
 
         for index,chunk in enumerate(normalized_chunks):
             if not isinstance(chunk,Chunk):
@@ -1093,11 +1110,20 @@ class QdrantVectorStore:
             payload=self.build_payload(chunk)
 
             vector=tuple(float(value) for value in matrix[index])
-            sparse_document=(
-                self._contract.bm25_spec.document(chunk.content)
-                if self._contract.bm25_spec is not None
-                else None
-            )
+            
+            sparse_document = None
+            if self._contract.bm25_spec is not None:
+                sparse_text = chunk.content
+                if preprocessor is not None:
+                    from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSparsePreprocessorError
+                    try:
+                        sparse_text = preprocessor.segment(sparse_text)
+                    except VietnameseSparsePreprocessorError as exc:
+                        raise PointValidationError(
+                            f"Lỗi tách từ tiếng Việt trên chunk {chunk.chunk_id}: {exc}"
+                        ) from exc
+                
+                sparse_document = self._contract.bm25_spec.document(sparse_text)
 
             points.append(
                 VectorPoint(
@@ -1361,11 +1387,20 @@ class QdrantVectorStore:
             collection_name or self.collection_name,
             field_name="collection_name",
         )
+        
+        search_text = query_text
+        if bm25_spec.segmentation is not None:
+            preprocessor = VietnameseSparsePreprocessor(bm25_spec.segmentation)
+            from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSparsePreprocessorError
+            try:
+                search_text = preprocessor.segment(search_text)
+            except VietnameseSparsePreprocessorError as exc:
+                raise VectorStoreOperationError(f"Lỗi tách từ trên query_text: {exc}") from exc
 
         try:
             response=self._client.query_points(
                 collection_name=name,
-                query=bm25_spec.document(query_text),
+                query=bm25_spec.document(search_text),
                 using=bm25_spec.vector_name,
                 query_filter=query_filter,
                 limit=limit,
@@ -1391,6 +1426,7 @@ class QdrantVectorStore:
         sparse_limit:int=30,
         limit:int=DEFAULT_SEARCH_LIMIT,
         rrf_k:int=60,
+        rrf_weights:Optional[tuple[float, float]]=None,
         query_filter:Optional[models.Filter]=None,
         collection_name:Optional[str]=None,
     )->tuple[SearchHit,...]:
@@ -1399,6 +1435,12 @@ class QdrantVectorStore:
         _validate_positive_int(sparse_limit,field_name="sparse_limit")
         _validate_positive_int(limit,field_name="limit")
         _validate_positive_int(rrf_k,field_name="rrf_k")
+        
+        if rrf_weights is not None:
+            if not isinstance(rrf_weights, tuple) or len(rrf_weights) != 2:
+                raise VectorStoreConfigurationError("rrf_weights phải là tuple có 2 phần tử.")
+            _validate_positive_finite_float(rrf_weights[0], field_name="rrf_weights[0]")
+            _validate_positive_finite_float(rrf_weights[1], field_name="rrf_weights[1]")
 
         dense_vector=_validate_dense_vector(
             dense_query_vector,
@@ -1407,6 +1449,16 @@ class QdrantVectorStore:
             context="dense_query_vector",
         )
         bm25_spec=self._require_bm25_spec()
+        
+        search_sparse_text = sparse_query_text
+        if bm25_spec.segmentation is not None:
+            preprocessor = VietnameseSparsePreprocessor(bm25_spec.segmentation)
+            from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSparsePreprocessorError
+            try:
+                search_sparse_text = preprocessor.segment(search_sparse_text)
+            except VietnameseSparsePreprocessorError as exc:
+                raise VectorStoreOperationError(f"Lỗi tách từ trên sparse_query_text: {exc}") from exc
+                
         name=_normalize_name(
             collection_name or self.collection_name,
             field_name="collection_name",
@@ -1419,7 +1471,7 @@ class QdrantVectorStore:
                 limit=dense_limit,
             ),
             models.Prefetch(
-                query=bm25_spec.document(sparse_query_text),
+                query=bm25_spec.document(search_sparse_text),
                 using=bm25_spec.vector_name,
                 filter=query_filter,
                 limit=sparse_limit,
@@ -1430,7 +1482,7 @@ class QdrantVectorStore:
             response=self._client.query_points(
                 collection_name=name,
                 prefetch=list(prefetch),
-                query=models.RrfQuery(rrf=models.Rrf(k=rrf_k)),
+                query=models.RrfQuery(rrf=models.Rrf(k=rrf_k, weights=list(rrf_weights) if rrf_weights is not None else None)),
                 limit=limit,
                 with_payload=True,
                 with_vectors=False,

@@ -4,9 +4,11 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 from math import isfinite
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 from qdrant_client import models
+
+from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSegmentationSpec
 
 
 DEFAULT_BM25_MODEL_NAME = "qdrant/bm25"
@@ -128,6 +130,14 @@ class Bm25Spec:
 
     min_token_len: int | None = None
     max_token_len: int | None = None
+    
+    segmentation: Optional[VietnameseSegmentationSpec] = None
+
+    @classmethod
+    def vietnamese_segmented(cls, segmentation: Optional[VietnameseSegmentationSpec] = None, **kwargs: Any) -> "Bm25Spec":
+        """Factory tạo Bm25Spec chuẩn cho Vietnamese segmentation."""
+        seg = segmentation or VietnameseSegmentationSpec()
+        return cls(vector_name="bm25_vi_seg", segmentation=seg, **kwargs)
 
     def __post_init__(self) -> None:
         """Chuẩn hóa và kiểm tra toàn bộ BM25 contract."""
@@ -140,6 +150,12 @@ class Bm25Spec:
             self.vector_name,
             field_name="vector_name",
         )
+        
+        if self.segmentation is not None:
+            if not isinstance(self.segmentation, VietnameseSegmentationSpec):
+                raise Bm25ValidationError("segmentation phải là VietnameseSegmentationSpec.")
+            if vector_name != "bm25_vi_seg":
+                raise Bm25ValidationError("Khi có segmentation, vector_name phải là 'bm25_vi_seg'.")
 
         k = _validate_positive_finite_number(
             self.k,
@@ -194,11 +210,17 @@ class Bm25Spec:
     def config(self) -> models.Bm25Config:
         """Tạo typed Qdrant BM25 config phù hợp văn bản tiếng Việt."""
 
+        tokenizer = (
+            models.TokenizerType.WHITESPACE 
+            if self.segmentation is not None 
+            else models.TokenizerType.MULTILINGUAL
+        )
+
         return models.Bm25Config(
             k=self.k,
             b=self.b,
             avg_len=self.avg_len,
-            tokenizer=models.TokenizerType.MULTILINGUAL,
+            tokenizer=tokenizer,
             lowercase=self.lowercase,
             ascii_folding=self.ascii_folding,
             stopwords=models.StopwordsSet(
@@ -233,11 +255,14 @@ class Bm25Spec:
     def contract_payload(self) -> dict[str, Any]:
         """Tạo payload canonical chứa toàn bộ collection-relevant contract."""
 
-        return {
+        payload: dict[str, Any] = {
             "vector_name": self.vector_name,
             "model_name": self.model_name,
             "config": self.config_payload(),
         }
+        if self.segmentation is not None:
+            payload["segmentation"] = self.segmentation.contract_payload()
+        return payload
 
     @staticmethod
     def fingerprint_for(payload: Mapping[str, Any]) -> str:
@@ -254,9 +279,12 @@ class Bm25Spec:
     def metadata_payload(self) -> dict[str, Any]:
         """Tạo metadata đủ để audit và xác minh BM25 collection contract."""
 
-        return {
+        payload = {
             "vector_name": self.vector_name,
             "model_name": self.model_name,
             "fingerprint": self.fingerprint,
             "config": self.config_payload(),
         }
+        if self.segmentation is not None:
+            payload["segmentation"] = self.segmentation.contract_payload()
+        return payload

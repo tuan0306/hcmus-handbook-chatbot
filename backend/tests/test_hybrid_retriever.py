@@ -102,6 +102,7 @@ class MockHybridStore:
         self.last_sparse_limit: int | None = None
         self.last_limit: int | None = None
         self.last_rrf_k: int | None = None
+        self.last_rrf_weights: tuple[float, float] | None = None
         self.last_query_filter: models.Filter | None = None
         self.last_collection_name: str | None = None
 
@@ -114,6 +115,7 @@ class MockHybridStore:
         sparse_limit: int = 30,
         limit: int = 30,
         rrf_k: int = 60,
+        rrf_weights: tuple[float, float] = (1.0, 1.0),
         query_filter: models.Filter | None = None,
         collection_name: str | None = None,
     ) -> tuple[SearchHit, ...]:
@@ -125,6 +127,7 @@ class MockHybridStore:
         self.last_sparse_limit = sparse_limit
         self.last_limit = limit
         self.last_rrf_k = rrf_k
+        self.last_rrf_weights = rrf_weights
         self.last_query_filter = query_filter
         self.last_collection_name = collection_name
         return self.hits

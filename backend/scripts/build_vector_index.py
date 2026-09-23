@@ -180,6 +180,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--embedding-metadata", type=Path, default=DEFAULT_METADATA)
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
     parser.add_argument("--mode", choices=["dense", "hybrid"], default="dense", help="Chế độ build index")
+    parser.add_argument("--sparse-preprocessor", choices=["none", "vietnamese-segmented"], default="none", help="Cấu hình preprocessing cho BM25 (chỉ áp dụng khi --mode hybrid)")
     parser.add_argument("--qdrant-url", default=os.getenv("QDRANT_URL"))
     parser.add_argument("--qdrant-api-key", default=os.getenv("QDRANT_API_KEY") or None)
     parser.add_argument("--qdrant-timeout", type=float, default=60.0)
@@ -199,6 +200,9 @@ def parse_args() -> argparse.Namespace:
 
 def validate_args(args: argparse.Namespace) -> None:
     """Fail-fast với CLI arguments không hợp lệ hoặc không an toàn."""
+    if getattr(args, "mode", "dense") != "hybrid" and getattr(args, "sparse_preprocessor", "none") != "none":
+        raise ConfigurationError("Chỉ được chỉ định sparse-preprocessor khi mode là hybrid.")
+        
     for name in ("upsert_batch_size", "sample_size"):
         value = getattr(args, name)
         if isinstance(value, bool) or value < 1:
@@ -513,8 +517,16 @@ def preflight(args: argparse.Namespace) -> tuple[IngestionManifest, ArtifactMeta
     )
     if spec.fingerprint != metadata.embedding_fingerprint:
         raise ArtifactError("EmbeddingModelSpec fingerprint không khớp metadata.")
+        
     from src.retrieval.bm25 import Bm25Spec
-    bm25_spec = Bm25Spec() if getattr(args, "mode", "dense") == "hybrid" else None
+    bm25_spec = None
+    if getattr(args, "mode", "dense") == "hybrid":
+        if getattr(args, "sparse_preprocessor", "none") == "vietnamese-segmented":
+            from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSegmentationSpec
+            bm25_spec = Bm25Spec.vietnamese_segmented(VietnameseSegmentationSpec())
+        else:
+            bm25_spec = Bm25Spec()
+        
     contract = CollectionContract.from_manifest_and_embedding(
         manifest=manifest, embedding_spec=spec,
         collection_prefix=args.collection_prefix, vector_name="dense", on_disk_vectors=False,
@@ -547,6 +559,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "vector_name": contract.bm25_spec.vector_name,
             "fingerprint": contract.bm25_spec.fingerprint,
         }
+        if contract.bm25_spec.segmentation is not None:
+            base["sparse_preprocessor"] = "vietnamese-segmented"
+            base["segmentation"] = contract.bm25_spec.segmentation.contract_payload()
+        else:
+            base["sparse_preprocessor"] = "none"
     if args.dry_run:
         print("Dry run PASS; không kết nối hoặc ghi Qdrant.")
         return {**base, "status": "dry_run_passed", "completed_at": utc_now(), "elapsed_seconds": perf_counter() - started}
@@ -591,7 +608,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             "created": created,
             "count_before": count_before,
             "count_after": count_final,
-            "cloud_inference": getattr(store._client, "cloud_inference", False) or False
+            "cloud_inference": args.cloud_inference
         },
         "upsert_passes": passes,
         "verification": {"collection": asdict(verification), "samples": samples, "tables": tables},
