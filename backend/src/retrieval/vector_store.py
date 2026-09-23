@@ -17,6 +17,7 @@ from numpy.typing import NDArray
 from qdrant_client import QdrantClient, models
 
 from src.ingestion.schema import Chunk
+from src.retrieval.bm25 import Bm25Spec
 from src.retrieval.config import IngestionManifest
 from src.retrieval.embeddings import EmbeddingModelSpec
 
@@ -66,6 +67,7 @@ class QdrantConnectionConfig:
     api_key: Optional[str]=None
     timeout_seconds: float=30.0
     prefer_grpc: bool=False
+    cloud_inference: bool=False
 
     def __post_init__(self):
         """Chuẩn hóa và kiểm tra các tham số kết nối Qdrant."""
@@ -78,7 +80,7 @@ class QdrantConnectionConfig:
 
         if not normalized_url:
             raise VectorStoreConfigurationError("Qdrant URL không được rỗng.")
-        
+
         if (
             isinstance(self.timeout_seconds, bool)
             or not isinstance(self.timeout_seconds, (int, float))
@@ -86,10 +88,13 @@ class QdrantConnectionConfig:
             or self.timeout_seconds <= 0
         ):
             raise VectorStoreConfigurationError("timeout_seconds phải là số hữu hạn lớn hơn 0.")
-        
+
         if not isinstance(self.prefer_grpc, bool):
             raise VectorStoreConfigurationError("prefer_grpc phải là boolean.")
-        
+
+        if not isinstance(self.cloud_inference, bool):
+            raise VectorStoreConfigurationError("cloud_inference phải là boolean.")
+
         normalized_api_key:Optional[str]=None
         if self.api_key is not None:
             if not isinstance(self.api_key,str):
@@ -97,11 +102,11 @@ class QdrantConnectionConfig:
                     "api_key phải là string hoặc None."
                 )
             normalized_api_key = self.api_key.strip() or None
-        
+
         object.__setattr__(self,"url",normalized_url)
         object.__setattr__(self,"api_key",normalized_api_key)
         object.__setattr__(self,"timeout_seconds",float(self.timeout_seconds))
-    
+
     def build_client(self)->QdrantClient:
         """Khởi tạo QdrantClient từ cấu hình kết nối đã kiểm tra."""
         kwargs:dict[str,Any]={
@@ -112,9 +117,12 @@ class QdrantConnectionConfig:
 
         if self.api_key is not None:
             kwargs["api_key"]=self.api_key
-        
+
+        if self.cloud_inference:
+            kwargs["cloud_inference"]=True
+
         return QdrantClient(**kwargs)
-    
+
 @dataclass(frozen=True, slots=True)
 class PayloadIndexSpec:
     """Một payload index phải được tạo cho collection."""
@@ -138,7 +146,7 @@ class PayloadIndexSpec:
 
         if not isinstance(self.field_schema,models.PayloadSchemaType):
             raise VectorStoreConfigurationError("field_schema phải là PayloadSchemaType.")
-        
+
         object.__setattr__(self,"field_name",normalized_field_name)
 
 DEFAULT_PAYLOAD_INDEXES:tuple[PayloadIndexSpec,...]=(
@@ -172,17 +180,17 @@ def _validate_sha256(value:str,*,field_name:str):
     """Kiểm tra và chuẩn hóa chuỗi SHA-256 hexadecimal."""
     if not isinstance(value,str):
         raise VectorStoreConfigurationError(f"{field_name} phải là string.")
-    
+
     normalized=value.strip().lower()
 
     if len(normalized)!=64:
         raise VectorStoreConfigurationError(f"{field_name} phải có đúng 64 ký tự.")
-    
+
     try:
         int(normalized,16)
     except ValueError as exc:
         raise VectorStoreConfigurationError(f"{field_name} không phải SHA-256 hexadecimal.") from exc
-    
+
     return normalized
 
 def _safe_collection_component(value:str):
@@ -351,7 +359,7 @@ def _validate_dense_vector(
 
 def _validate_json_payload(value: Any,*,context: str,path: str = "payload") -> None:
     """
-    Xác nhận payload chỉ chứa kiểu dữ liệu JSON/Qdrant an toàn.
+    Xác nhận payload chỉ chứa kiểu dữ liệu JSON/Qdrant an toàn
     """
 
     if value is None:
@@ -406,12 +414,12 @@ def _extract_named_vector(raw_vectors:Any,*,vector_name:str):
     """Đọc một named vector từ response Qdrant và chuẩn hóa thành tuple."""
     if raw_vectors is None:
         return None
-    
+
     if isinstance(raw_vectors,Mapping):
         raw_vector=raw_vectors.get(vector_name)
     else:
         raw_vector=raw_vectors
-    
+
     if raw_vector is None:
         return None
 
@@ -492,6 +500,8 @@ class CollectionContract:
     distance:models.Distance=models.Distance.COSINE
     normalized_embeddings:bool=True
 
+    bm25_spec:Optional[Bm25Spec]=None
+
     on_disk_vectors:bool=False
     payload_indexes:tuple[PayloadIndexSpec,...]=(DEFAULT_PAYLOAD_INDEXES)
 
@@ -511,9 +521,9 @@ class CollectionContract:
 
             if not isinstance(value,str) or not value.strip():
                 raise VectorStoreConfigurationError(f"{field_name} không được rỗng.")
-            
+
             object.__setattr__(self,field_name,value.strip())
-        
+
         object.__setattr__(self,"source_sha256",_validate_sha256(self.source_sha256,field_name="source_sha256"))
         object.__setattr__(self,"corpus_sha256",_validate_sha256(self.corpus_sha256,field_name="corpus_sha256"))
         object.__setattr__(self,"embedding_fingerprint",_validate_sha256(self.embedding_fingerprint,field_name="embedding_fingerprint"))
@@ -524,22 +534,27 @@ class CollectionContract:
             or self.vector_size<1
         ):
             raise VectorStoreConfigurationError("vector_size phải là số nguyên dương.")
-        
+
         if not isinstance(self.distance,models.Distance):
             raise VectorStoreConfigurationError(
                 "distance phải là qdrant_client.models.Distance."
             )
-        
+
         if not isinstance(self.normalized_embeddings, bool):
             raise VectorStoreConfigurationError(
                 "normalized_embeddings phải là boolean."
             )
-        
+
+        if self.bm25_spec is not None and not isinstance(self.bm25_spec,Bm25Spec,):
+            raise VectorStoreConfigurationError(
+                "bm25_spec phải là Bm25Spec hoặc None."
+            )
+
         if not isinstance(self.on_disk_vectors, bool):
             raise VectorStoreConfigurationError(
                 "on_disk_vectors phải là boolean."
             )
-        
+
         try:
             normalized_indexes=tuple(self.payload_indexes)
         except TypeError as exc:
@@ -566,7 +581,7 @@ class CollectionContract:
                 "Payload index bị trùng field: "
                 f"{duplicate_names}."
             )
-        
+
         object.__setattr__(self,"payload_indexes",normalized_indexes)
 
     @property
@@ -576,23 +591,26 @@ class CollectionContract:
         schema=_safe_collection_component(self.corpus_schema_version)
         model=_safe_model_component(self.embedding_model)
 
-        return "_".join(
-            (
-                prefix,
-                f"v{schema}",
-                model,
-                self.corpus_sha256[:12],
-                self.embedding_fingerprint[:12],
-            )
+        components=(
+            prefix,
+            f"v{schema}",
+            model,
+            self.corpus_sha256[:12],
+            self.embedding_fingerprint[:12],
         )
-    
+
+        if self.bm25_spec is not None:
+            components+=("bm25",self.bm25_spec.fingerprint[:12])
+
+        return "_".join(components)
+
     @property
     def metadata_payload(self)->dict[str,Any]:
         """
         Metadata được gắn vào mọi point.
         """
 
-        return {
+        metadata={
             "schema_version": self.corpus_schema_version,
             "ingestion_version": self.ingestion_version,
             "corpus_sha256": self.corpus_sha256,
@@ -604,7 +622,19 @@ class CollectionContract:
             "embedding_dimension": self.vector_size,
             "embedding_normalized": self.normalized_embeddings
         }
-    
+
+        if self.bm25_spec is not None:
+            metadata.update(
+                {
+                    "bm25_vector_name": self.bm25_spec.vector_name,
+                    "bm25_model_name": self.bm25_spec.model_name,
+                    "bm25_fingerprint": self.bm25_spec.fingerprint,
+                    "bm25_config": self.bm25_spec.config_payload(),
+                }
+            )
+
+        return metadata
+
     @classmethod
     def from_manifest_and_embedding(
         cls,
@@ -613,6 +643,7 @@ class CollectionContract:
         embedding_spec: EmbeddingModelSpec,
         collection_prefix: str = DEFAULT_COLLECTION_PREFIX,
         vector_name: str = DEFAULT_DENSE_VECTOR_NAME,
+        bm25_spec: Optional[Bm25Spec] = None,
         distance: models.Distance = models.Distance.COSINE,
         on_disk_vectors: bool = False,
         payload_indexes: Sequence[PayloadIndexSpec] = (DEFAULT_PAYLOAD_INDEXES),
@@ -623,12 +654,12 @@ class CollectionContract:
             raise VectorStoreConfigurationError(
                 "Embedding revision phải được khóa trước khi tạo Qdrant collection."
             )
-        
+
         if embedding_spec.expected_dimension is None:
             raise VectorStoreConfigurationError(
                 "Embedding expected_dimension phải được khóa trước khi tạo Qdrant collection."
             )
-        
+
         return cls(
             collection_prefix=collection_prefix,
             corpus_schema_version=manifest.schema_version,
@@ -640,6 +671,7 @@ class CollectionContract:
             embedding_fingerprint=embedding_spec.fingerprint,
             vector_size=embedding_spec.expected_dimension,
             vector_name=vector_name,
+            bm25_spec=bm25_spec,
             distance=distance,
             normalized_embeddings=(
                 embedding_spec.normalize_embeddings
@@ -647,7 +679,7 @@ class CollectionContract:
             on_disk_vectors=on_disk_vectors,
             payload_indexes=tuple(payload_indexes),
         )
-    
+
 @dataclass(frozen=True, slots=True)
 class VectorPoint:
     """
@@ -657,17 +689,33 @@ class VectorPoint:
     point_id:str
     vector: tuple[float,...]
     payload: Mapping[str,Any]
+    sparse_document:Optional[models.Document]=None
 
-    def to_qdrant(self,*,vector_name:str)->models.PointStruct:
+    def to_qdrant(
+        self,
+        *,
+        vector_name:str,
+        sparse_vector_name:Optional[str]=None,
+    )->models.PointStruct:
         """Chuyển point nội bộ thành Qdrant PointStruct dùng named vector."""
+        vectors:dict[str,Any]={vector_name:list(self.vector)}
+
+        if self.sparse_document is not None:
+            if sparse_vector_name is None:
+                raise PointValidationError(
+                    "sparse_vector_name là bắt buộc khi có sparse document."
+                )
+            vectors[sparse_vector_name]=self.sparse_document
+
         return models.PointStruct(
             id=self.point_id,
-            vector={vector_name:list(self.vector)},
+            vector=vectors,
             payload=dict(self.payload)
         )
 
 @dataclass(frozen=True,slots=True)
 class SearchHit:
+    """Kết quả trả về cho một point khi tìm kiếm."""
     point_id:str
     score:float
     payload:Mapping[str,Any]
@@ -675,6 +723,7 @@ class SearchHit:
 
 @dataclass(frozen=True,slots=True)
 class CollectionVerification:
+    """Kết quả kiểm tra tính toàn vẹn của collection."""
     collection_name:str
     expected_count:int
     actual_count:int
@@ -684,6 +733,7 @@ class CollectionVerification:
 
 @dataclass(frozen=True, slots=True)
 class AliasPromotionResult:
+    """Kết quả của thao tác chuyển đổi alias (promote/rollback)."""
     alias_name:str
     previous_collection:Optional[str]
     target_collection:Optional[str]
@@ -718,7 +768,7 @@ class QdrantVectorStore:
 
         if connection is None and client is None:
             connection=QdrantConnectionConfig()
-        
+
         self._contract=contract
         self._client=client if client is not None else connection.build_client()
 
@@ -726,17 +776,26 @@ class QdrantVectorStore:
     def contract(self):
         """Trả collection contract bất biến của store."""
         return self._contract
-    
+
     @property
     def client(self):
         """Trả Qdrant client đang được store sử dụng."""
         return self._client
-    
+
     @property
     def collection_name(self):
         """Trả tên physical collection deterministic trong contract."""
         return self._contract.collection_name
-    
+
+    def _require_bm25_spec(self)->Bm25Spec:
+        """Trả BM25 contract hoặc fail fast trên dense-only collection."""
+        spec=self._contract.bm25_spec
+        if spec is None:
+            raise VectorStoreConfigurationError(
+                "Sparse/hybrid search yêu cầu CollectionContract.bm25_spec."
+            )
+        return spec
+
     def collection_exists(self,collection_name:Optional[str]=None):
         """Kiểm tra physical collection hoặc alias có tồn tại trên Qdrant."""
         name=_normalize_name(collection_name or self.collection_name, field_name="collection_name")
@@ -745,10 +804,13 @@ class QdrantVectorStore:
             return bool(self._client.collection_exists(name))
         except Exception as exc:
             raise VectorStoreOperationError(f"Không thể kiểm tra collection {name!r}: {exc}") from exc
-        
+
     def assert_collection_contract(self):
         """
-        Fail fast nếu vector schema trên Qdrant không đúng contract.
+        Kiểm tra cấu hình schema của collection trên Qdrant có khớp với contract hiện tại hay không.
+
+        Sẽ fail fast (raise CollectionContractError hoặc VectorStoreOperationError) nếu cấu hình
+        vector dimension, distance, BM25 modifier, hoặc metadata không khớp.
         """
 
         try:
@@ -758,7 +820,7 @@ class QdrantVectorStore:
                 "Không thể đọc collection info của "
                 f"{self.collection_name!r}: {exc}"
             ) from exc
-        
+
         vectors_config=info.config.params.vectors
 
         if not isinstance(vectors_config,Mapping):
@@ -772,7 +834,7 @@ class QdrantVectorStore:
                 "Collection thiếu named vector "
                 f"{self._contract.vector_name!r}."
             )
-        
+
         actual_size=getattr(actual_vector,"size",None)
         actual_distance=getattr(actual_vector,"distance",None)
 
@@ -782,13 +844,36 @@ class QdrantVectorStore:
                 f"expected={self._contract.vector_size}, "
                 f"actual={actual_size!r}."
             )
-        
+
         if actual_distance != self._contract.distance:
             raise CollectionContractError(
                 "Vector distance không khớp: "
                 f"expected={self._contract.distance}, "
                 f"actual={actual_distance!r}."
             )
+
+        bm25_spec=self._contract.bm25_spec
+        if bm25_spec is not None:
+            sparse_vectors=getattr(info.config.params,"sparse_vectors",None)
+            if not isinstance(sparse_vectors,Mapping):
+                raise CollectionContractError(
+                    "Collection thiếu sparse vectors cho BM25."
+                )
+
+            actual_sparse_vector=sparse_vectors.get(bm25_spec.vector_name)
+            if actual_sparse_vector is None:
+                raise CollectionContractError(
+                    "Collection thiếu named sparse vector "
+                    f"{bm25_spec.vector_name!r}."
+                )
+
+            actual_modifier=getattr(actual_sparse_vector,"modifier",None)
+            if actual_modifier is not models.Modifier.IDF:
+                raise CollectionContractError(
+                    "BM25 sparse vector modifier không khớp: "
+                    f"expected={models.Modifier.IDF!r}, "
+                    f"actual={actual_modifier!r}."
+                )
 
         actual_metadata=getattr(info.config,"metadata",None)
         expected_metadata=self._contract.metadata_payload
@@ -812,12 +897,12 @@ class QdrantVectorStore:
                 "Collection metadata không khớp contract: "
                 f"{metadata_mismatches}."
             )
-    
+
     def _assert_payload_contract(self,payload:Mapping[str,Any],*,context:str):
         """Kiểm tra payload JSON-safe và khớp metadata contract của collection."""
         if not isinstance(payload, Mapping):
             raise PointValidationError(f"{context}: payload phải là mapping.")
-        
+
         _validate_json_payload(payload,context=context)
 
         expected=self._contract.metadata_payload
@@ -836,7 +921,7 @@ class QdrantVectorStore:
                 f"{context}: payload contract không khớp: "
                 f"{mismatches}."
             )
-        
+
     def ensure_payload_indexes(self,*,wait:bool=True):
         """
         Tạo các payload index còn thiếu.
@@ -851,7 +936,7 @@ class QdrantVectorStore:
                 "Không thể đọc payload schema của "
                 f"{self.collection_name!r}: {exc}"
             ) from exc
-        
+
         existing_schema=(
             info.payload_schema
             if isinstance(info.payload_schema,Mapping)
@@ -874,7 +959,7 @@ class QdrantVectorStore:
                         f"actual={actual_type!r}."
                     )
                 continue
-            
+
             try:
                 self._client.create_payload_index(
                     collection_name=self.collection_name,
@@ -887,12 +972,12 @@ class QdrantVectorStore:
                     "Không thể tạo payload index "
                     f"{index_spec.field_name!r}: {exc}"
                 ) from exc
-            
+
             created.append(index_spec.field_name)
-        
+
         return tuple(created)
 
-    
+
     def create_collection(self,*,wait:bool=True):
         """
         Tạo physical collection và payload indexes.
@@ -906,32 +991,39 @@ class QdrantVectorStore:
             self.assert_collection_contract()
             self.ensure_payload_indexes(wait=wait)
             return False
-        
+
+        create_kwargs:dict[str,Any]={
+            "collection_name":self.collection_name,
+            "vectors_config":{
+                self._contract.vector_name:models.VectorParams(
+                    size=self._contract.vector_size,
+                    distance=self._contract.distance,
+                    on_disk=self._contract.on_disk_vectors,
+                )
+            },
+            "metadata":self._contract.metadata_payload,
+        }
+
+        if self._contract.bm25_spec is not None:
+            create_kwargs["sparse_vectors_config"]={
+                self._contract.bm25_spec.vector_name:(
+                    models.SparseVectorParams(modifier=models.Modifier.IDF,)
+                )
+            }
+
         try:
-            self._client.create_collection(
-                collection_name=self.collection_name,
-                vectors_config={
-                    self._contract.vector_name: (
-                        models.VectorParams(
-                            size=self._contract.vector_size,
-                            distance=self._contract.distance,
-                            on_disk=self._contract.on_disk_vectors
-                        )
-                    )
-                },
-                metadata=self._contract.metadata_payload,
-            )
+            self._client.create_collection(**create_kwargs)
         except Exception as exc:
             raise VectorStoreOperationError(
                 "Không thể tạo Qdrant collection "
                 f"{self.collection_name!r}: {exc}"
             ) from exc
-        
+
         self.assert_collection_contract()
         self.ensure_payload_indexes(wait=wait)
 
         return True
-    
+
     def build_payload(self,chunk:Chunk)->dict[str,Any]:
         """
         Tạo payload từ Chunk và thêm corpus/embedding identity.
@@ -939,18 +1031,18 @@ class QdrantVectorStore:
 
         if not isinstance(chunk, Chunk):
             raise PointValidationError("chunk phải là một Chunk.")
-        
+
         payload=chunk.to_qdrant_payload()
         if not isinstance(payload, dict):
             raise PointValidationError(
                 "Chunk.to_qdrant_payload() phải trả dict."
             )
-        
+
         if "chunk_id" in payload:
             raise PointValidationError(
                 "chunk_id không được lặp trong payload."
             )
-        
+
         reserved_fields=set(self._contract.metadata_payload)
         collisions=sorted(reserved_fields.intersection(payload))
         if collisions:
@@ -958,12 +1050,12 @@ class QdrantVectorStore:
                 "Chunk payload ghi đè vector-store metadata: "
                 f"{collisions}."
             )
-        
+
         payload.update(self._contract.metadata_payload)
         _validate_json_payload(payload,context=f"chunk {chunk.chunk_id}",)
 
         return payload
-    
+
     def build_points(self,*,chunks:Sequence[Chunk],vectors:Any)->tuple[VectorPoint,...]:
         """
         Validate và ghép `chunks[i]` với `vectors[i]`.
@@ -988,30 +1080,36 @@ class QdrantVectorStore:
                     f"chunks[{index}] phải là Chunk, "
                     f"nhận được {type(chunk).__name__}."
                 )
-            
+
             point_id=_normalize_uuid(chunk.chunk_id, field_name=f"chunks[{index}].chunk_id")
 
             if point_id in seen_ids:
                 raise PointValidationError(
                     f"Phát hiện chunk_id trùng: {point_id}."
                 )
-            
+
             seen_ids.add(point_id)
 
             payload=self.build_payload(chunk)
 
             vector=tuple(float(value) for value in matrix[index])
+            sparse_document=(
+                self._contract.bm25_spec.document(chunk.content)
+                if self._contract.bm25_spec is not None
+                else None
+            )
 
             points.append(
                 VectorPoint(
                     point_id=point_id,
                     vector=vector,
-                    payload=payload
+                    payload=payload,
+                    sparse_document=sparse_document,
                 )
             )
-        
+
         return tuple(points)
-    
+
     def upsert_points(
         self,
         points:Sequence[VectorPoint],
@@ -1033,13 +1131,13 @@ class QdrantVectorStore:
         for index,point in enumerate(normalized_points):
             if not isinstance(point,VectorPoint):
                 raise PointValidationError(f"points[{index}] phải là VectorPoint.")
-            
+
             if point.point_id in seen_ids:
                 raise PointValidationError(
                     "Point ID bị trùng trong upsert input: "
                     f"{point.point_id}."
                 )
-            
+
             seen_ids.add(point.point_id)
 
             _validate_dense_vector(
@@ -1049,13 +1147,43 @@ class QdrantVectorStore:
                 context=f"point {point.point_id}"
             )
 
+            expected_bm25=self._contract.bm25_spec
+            if expected_bm25 is None and point.sparse_document is not None:
+                raise PointValidationError(
+                    f"point {point.point_id}: không cho phép sparse document "
+                    "đối với dense-only contract."
+                )
+
+            if expected_bm25 is not None:
+                if point.sparse_document is None:
+                    raise PointValidationError(
+                        f"point {point.point_id}: BM25 document là bắt buộc."
+                    )
+                if point.sparse_document.model != expected_bm25.model_name:
+                    raise PointValidationError(
+                        f"point {point.point_id}: BM25 model không khớp "
+                        "với collection contract."
+                    )
+                if point.sparse_document.options != expected_bm25.config:
+                    raise PointValidationError(
+                        f"point {point.point_id}: BM25 config không khớp "
+                        "với collection contract."
+                    )
+
             self._assert_payload_contract(point.payload,context=f"point {point.point_id}")
-        
+
         uploaded=0
 
         for batch in _batched(normalized_points,batch_size):
             qdrant_points=[
-                point.to_qdrant(vector_name=self._contract.vector_name)
+                point.to_qdrant(
+                    vector_name=self._contract.vector_name,
+                    sparse_vector_name=(
+                        self._contract.bm25_spec.vector_name
+                        if self._contract.bm25_spec is not None
+                        else None
+                    ),
+                )
                 for point in batch
             ]
 
@@ -1079,9 +1207,9 @@ class QdrantVectorStore:
                     f"error={exc}"
                 ) from exc
             uploaded+=len(batch)
-    
+
         return uploaded
-    
+
     def upsert_chunks(
         self,
         *,
@@ -1097,7 +1225,7 @@ class QdrantVectorStore:
             batch_size=batch_size,
             wait=wait
         )
-    
+
     def count(
         self,
         *,
@@ -1118,7 +1246,7 @@ class QdrantVectorStore:
                 f"Không thể count collection {name!r}: {exc}"
             ) from exc
         return int(result.count)
-    
+
     def retrieve(
         self,
         point_ids:Sequence[str],
@@ -1148,18 +1276,18 @@ class QdrantVectorStore:
             raise VectorStoreOperationError(
                 f"Không thể retrieve points từ {name!r}: {exc}"
             ) from exc
-        
+
         hits_by_id={
             str(record.id): _record_to_search_hit(record,vector_name=self._contract.vector_name)
             for record in records
         }
-        
+
         return tuple(
             hits_by_id[point_id]
             for point_id in normalized_ids
             if point_id in hits_by_id
         )
-    
+
     def search_dense(
         self,
         query_vector: Sequence[float],
@@ -1193,7 +1321,7 @@ class QdrantVectorStore:
                     "score_threshold phải là số hữu hạn "
                     "hoặc None."
                 )
-        
+
         name=_normalize_name(collection_name or self.collection_name,field_name="collection_name")
 
         try:
@@ -1211,12 +1339,115 @@ class QdrantVectorStore:
             raise VectorStoreOperationError(
                 f"Dense search trên {name!r} thất bại: {exc}"
             ) from exc
-        
+
         return tuple(
             _scored_point_to_search_hit(point,vector_name=self._contract.vector_name)
             for point in response.points
         )
-    
+
+    def search_sparse(
+        self,
+        query_text:str,
+        *,
+        limit:int=DEFAULT_SEARCH_LIMIT,
+        query_filter:Optional[models.Filter]=None,
+        with_vectors:bool=False,
+        collection_name:Optional[str]=None,
+    )->tuple[SearchHit,...]:
+        """Tìm kiếm vector thưa (sparse vector) gốc BM25 sử dụng text contract đã được khóa."""
+        _validate_positive_int(limit,field_name="limit")
+        bm25_spec=self._require_bm25_spec()
+        name=_normalize_name(
+            collection_name or self.collection_name,
+            field_name="collection_name",
+        )
+
+        try:
+            response=self._client.query_points(
+                collection_name=name,
+                query=bm25_spec.document(query_text),
+                using=bm25_spec.vector_name,
+                query_filter=query_filter,
+                limit=limit,
+                with_payload=True,
+                with_vectors=with_vectors,
+            )
+        except Exception as exc:
+            raise VectorStoreOperationError(
+                f"Sparse search on {name!r} failed: {exc}"
+            ) from exc
+
+        return tuple(
+            _scored_point_to_search_hit(point,vector_name=self._contract.vector_name,)
+            for point in response.points
+        )
+
+    def search_hybrid(
+        self,
+        *,
+        dense_query_vector:Sequence[float],
+        sparse_query_text:str,
+        dense_limit:int=30,
+        sparse_limit:int=30,
+        limit:int=DEFAULT_SEARCH_LIMIT,
+        rrf_k:int=60,
+        query_filter:Optional[models.Filter]=None,
+        collection_name:Optional[str]=None,
+    )->tuple[SearchHit,...]:
+        """Thực hiện prefetch (tải trước) cho cả dense và BM25 bằng một truy vấn RRF ở phía server."""
+        _validate_positive_int(dense_limit,field_name="dense_limit")
+        _validate_positive_int(sparse_limit,field_name="sparse_limit")
+        _validate_positive_int(limit,field_name="limit")
+        _validate_positive_int(rrf_k,field_name="rrf_k")
+
+        dense_vector=_validate_dense_vector(
+            dense_query_vector,
+            expected_dimension=self._contract.vector_size,
+            require_normalized=self._contract.normalized_embeddings,
+            context="dense_query_vector",
+        )
+        bm25_spec=self._require_bm25_spec()
+        name=_normalize_name(
+            collection_name or self.collection_name,
+            field_name="collection_name",
+        )
+        prefetch=(
+            models.Prefetch(
+                query=list(dense_vector),
+                using=self._contract.vector_name,
+                filter=query_filter,
+                limit=dense_limit,
+            ),
+            models.Prefetch(
+                query=bm25_spec.document(sparse_query_text),
+                using=bm25_spec.vector_name,
+                filter=query_filter,
+                limit=sparse_limit,
+            ),
+        )
+
+        try:
+            response=self._client.query_points(
+                collection_name=name,
+                prefetch=list(prefetch),
+                query=models.RrfQuery(rrf=models.Rrf(k=rrf_k)),
+                limit=limit,
+                with_payload=True,
+                with_vectors=False,
+            )
+        except Exception as exc:
+            raise VectorStoreOperationError(
+                f"Hybrid search on {name!r} failed: {exc}"
+            ) from exc
+
+        return tuple(
+            _scored_point_to_search_hit(
+                point,
+                vector_name=self._contract.vector_name,
+            )
+            for point in response.points
+        )
+
     def scroll(
         self,
         *,
@@ -1231,7 +1462,7 @@ class QdrantVectorStore:
         _validate_positive_int(limit,field_name="limit")
 
         name=_normalize_name(collection_name or self.collection_name,field_name="collection_name")
-        
+
         try:
             records,next_offset=self._client.scroll(
                 collection_name=name,
@@ -1245,14 +1476,14 @@ class QdrantVectorStore:
             raise VectorStoreOperationError(
                 f"Không thể scroll collection {name!r}: {exc}"
             ) from exc
-        
+
         hits=tuple(
             _record_to_search_hit(record,vector_name=self._contract.vector_name)
             for record in records
         )
 
         return hits,next_offset
-    
+
     def iter_scroll(
         self,
         *,
@@ -1267,7 +1498,7 @@ class QdrantVectorStore:
 
         offset:Any=None
         seen_offsets:set[str]=set()
-        
+
         while True:
             hits,next_offset=self.scroll(
                 query_filter=query_filter,
@@ -1292,7 +1523,7 @@ class QdrantVectorStore:
             seen_offsets.add(offset_identity)
 
             offset=next_offset
-        
+
     def get_table_siblings(self,table_group_id: str,*,collection_name: Optional[str] = None)->tuple[SearchHit,...]:
         """Lấy và sắp thứ tự mọi table part thuộc cùng logical group."""
         normalized_group_id=_normalize_uuid(table_group_id,field_name="table_group_id")
@@ -1428,22 +1659,22 @@ class QdrantVectorStore:
             ) from exc
 
         matches=[
-            alias 
+            alias
             for alias in response.aliases
             if alias.alias_name==normalized_alias
         ]
 
         if not matches:
             return None
-        
+
         if len(matches)>1:
             raise CollectionContractError(
                 "Một alias trỏ tới nhiều collection: "
                 f"{normalized_alias!r}."
             )
-        
+
         return str(matches[0].collection_name)
-    
+
     def promote_alias(
         self,
         *,
@@ -1470,15 +1701,13 @@ class QdrantVectorStore:
                 "Target collection không tồn tại: "
                 f"{normalized_target!r}."
             )
-        
-        if normalized_target==self.collection_name and expected_point_count is None:
-            raise AliasPromotionError(
-                "expected_point_count là bắt buộc khi promote "
-                "collection của contract hiện tại."
-            )
 
         if normalized_target==self.collection_name:
-            assert expected_point_count is not None
+            if expected_point_count is None:
+                raise AliasPromotionError(
+                    "expected_point_count là bắt buộc khi promote "
+                    "collection của contract hiện tại."
+                )
             self.verify_collection(
                 expected_count=expected_point_count,
                 sample_point_ids=sample_point_ids
@@ -1493,7 +1722,7 @@ class QdrantVectorStore:
                 target_collection=normalized_target,
                 changed=False,
             )
-        
+
         operations: list[
             models.CreateAliasOperation
             | models.DeleteAliasOperation
@@ -1516,7 +1745,7 @@ class QdrantVectorStore:
                 f"{previous_collection!r} sang "
                 f"{normalized_target!r}: {exc}"
             ) from exc
-        
+
         resolved_target=self.resolve_alias(normalized_alias)
 
         if resolved_target!=normalized_target:
@@ -1532,7 +1761,7 @@ class QdrantVectorStore:
             target_collection=normalized_target,
             changed=True
         )
-    
+
     def rollback_alias(
         self,
         *,

@@ -17,6 +17,7 @@ from src.retrieval.config import (
     ValidationSummary,
 )
 from src.retrieval.embeddings import EmbeddingModelSpec
+from src.retrieval.bm25 import Bm25Spec
 from src.retrieval.vector_store import (
     AliasPromotionError,
     CollectionContract,
@@ -78,6 +79,7 @@ class FakeQdrantClient:
         name=kwargs["collection_name"]
         self.collections[name]={
             "vectors":kwargs["vectors_config"],
+            "sparse_vectors":kwargs.get("sparse_vectors_config"),
             "metadata":dict(kwargs.get("metadata") or {}),
             "payload_schema":{},
         }
@@ -94,7 +96,10 @@ class FakeQdrantClient:
         }
         return SimpleNamespace(
             config=SimpleNamespace(
-                params=SimpleNamespace(vectors=data["vectors"]),
+                params=SimpleNamespace(
+                    vectors=data["vectors"],
+                    sparse_vectors=data["sparse_vectors"],
+                ),
                 metadata=data["metadata"],
             ),
             payload_schema=payload_schema,
@@ -243,6 +248,14 @@ def make_contract(**overrides: Any) -> CollectionContract:
     return CollectionContract(**values)
 
 
+def make_hybrid_contract(**overrides: Any) -> CollectionContract:
+    """Tạo contract staging A2 có dense vector và Qdrant native BM25."""
+
+    values: dict[str, Any] = {"bm25_spec": Bm25Spec()}
+    values.update(overrides)
+    return make_contract(**values)
+
+
 def make_chunk(
     *,
     chunk_id: str="13d00261-a249-530e-b6bf-e66f3a61aeaf",
@@ -307,6 +320,28 @@ class TestConnectionAndIndexConfiguration:
     def test_rejects_invalid_timeout(self,timeout: Any) -> None:
         with pytest.raises(VectorStoreConfigurationError):
             QdrantConnectionConfig(timeout_seconds=timeout)
+
+    @pytest.mark.parametrize("cloud_inference",["True", 1, None])
+    def test_rejects_invalid_cloud_inference(self,cloud_inference: Any) -> None:
+        with pytest.raises(VectorStoreConfigurationError):
+            QdrantConnectionConfig(cloud_inference=cloud_inference)
+
+    def test_build_client_passes_cloud_inference(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        passed_kwargs = {}
+        def mock_qdrant_client(**kwargs):
+            passed_kwargs.update(kwargs)
+            return SimpleNamespace()
+
+        monkeypatch.setattr("src.retrieval.vector_store.QdrantClient", mock_qdrant_client)
+
+        config = QdrantConnectionConfig(cloud_inference=True)
+        config.build_client()
+        assert passed_kwargs.get("cloud_inference") is True
+
+        passed_kwargs.clear()
+        config = QdrantConnectionConfig(cloud_inference=False)
+        config.build_client()
+        assert "cloud_inference" not in passed_kwargs
 
     def test_normalizes_connection_values(self) -> None:
         config=QdrantConnectionConfig(
@@ -396,6 +431,34 @@ class TestCollectionContract:
         with pytest.raises(FrozenInstanceError):
             contract.vector_size=4  # type: ignore[misc]
 
+    def test_hybrid_contract_includes_bm25_identity_in_metadata_and_name(self) -> None:
+        """BM25 contract thay đổi phải tạo collection staging và metadata mới."""
+
+        baseline=make_hybrid_contract()
+        changed=make_hybrid_contract(
+            bm25_spec=Bm25Spec(ascii_folding=True),
+        )
+
+        assert baseline.bm25_spec == Bm25Spec()
+        assert baseline.collection_name != changed.collection_name
+        assert baseline.metadata_payload["bm25_vector_name"] == "bm25"
+        assert baseline.metadata_payload["bm25_model_name"] == "qdrant/bm25"
+        assert baseline.metadata_payload["bm25_fingerprint"] == (
+            baseline.bm25_spec.fingerprint
+        )
+        assert baseline.metadata_payload["bm25_config"] == (
+            baseline.bm25_spec.config_payload()
+        )
+
+    def test_dense_only_contract_does_not_claim_a_bm25_index(self) -> None:
+        """Collection A0 hiện hữu phải tiếp tục là dense-only và rollback được."""
+
+        contract=make_contract()
+
+        assert contract.bm25_spec is None
+        assert "bm25_vector_name" not in contract.metadata_payload
+        assert "bm25_fingerprint" not in contract.metadata_payload
+
 
 class TestCollectionLifecycle:
     def test_create_collection_uses_named_vector_metadata_and_indexes(self) -> None:
@@ -415,6 +478,32 @@ class TestCollectionLifecycle:
             index.field_name
             for index in DEFAULT_PAYLOAD_INDEXES
         }
+
+    def test_create_hybrid_collection_configures_idf_sparse_vector(self) -> None:
+        """A2 collection phải tạo named sparse BM25 vector với IDF modifier."""
+
+        store,fake=make_store(
+            contract=make_hybrid_contract(),
+            create=False,
+        )
+
+        assert store.create_collection() is True
+
+        call=fake.create_collection_calls[0]
+        sparse_config=call["sparse_vectors_config"]
+        assert set(call["vectors_config"]) == {DEFAULT_DENSE_VECTOR_NAME}
+        assert set(sparse_config) == {"bm25"}
+        assert isinstance(sparse_config["bm25"],models.SparseVectorParams)
+        assert sparse_config["bm25"].modifier is models.Modifier.IDF
+
+    def test_hybrid_contract_rejects_missing_sparse_vector_on_existing_collection(self) -> None:
+        """Không chấp nhận collection chỉ có dense khi contract đã khóa BM25."""
+
+        store,fake=make_store(contract=make_hybrid_contract())
+        fake.collections[store.collection_name]["sparse_vectors"]={}
+
+        with pytest.raises(CollectionContractError,match="bm25"):
+            store.assert_collection_contract()
 
     def test_existing_matching_collection_is_idempotent(self) -> None:
         store,fake=make_store()
@@ -528,6 +617,28 @@ class TestPointAndPayloadValidation:
         ).to_qdrant(vector_name="dense")
         assert point.vector=={"dense":[1.0,0.0,0.0]}
 
+    def test_hybrid_points_attach_bm25_document_from_chunk_content(self) -> None:
+        """Sparse ingestion phải dùng chunk.content, không dùng raw_content/payload."""
+
+        contract=make_hybrid_contract()
+        store,_=make_store(contract=contract)
+        chunk=make_chunk()
+
+        point=store.build_points(
+            chunks=[chunk],
+            vectors=normalized_vectors(1),
+        )[0]
+        qdrant_point=point.to_qdrant(
+            vector_name=DEFAULT_DENSE_VECTOR_NAME,
+            sparse_vector_name=contract.bm25_spec.vector_name,
+        )
+
+        assert point.sparse_document == contract.bm25_spec.document(chunk.content)
+        assert qdrant_point.vector[DEFAULT_DENSE_VECTOR_NAME] == [1.0,0.0,0.0]
+        assert qdrant_point.vector["bm25"] == contract.bm25_spec.document(
+            chunk.content
+        )
+
 
 class TestUpsertAndSearch:
     def test_upsert_batches_and_is_idempotent(self) -> None:
@@ -611,6 +722,83 @@ class TestUpsertAndSearch:
         assert hits[0].point_id==chunk.chunk_id
         assert hits[0].score==pytest.approx(0.875)
         assert hits[0].vector==(1.0,0.0,0.0)
+
+    def test_sparse_search_uses_locked_bm25_document_and_named_vector(self) -> None:
+        """Sparse search phải delegate query text cho cùng BM25 spec đã ingest."""
+
+        store,fake=make_store(contract=make_hybrid_contract())
+        chunk=make_chunk()
+        fake.query_response=[
+            SimpleNamespace(
+                id=chunk.chunk_id,
+                score=8.5,
+                payload=store.build_payload(chunk),
+                vector=None,
+            )
+        ]
+        query_filter=models.Filter(
+            must=[
+                models.FieldCondition(
+                    key="zone",
+                    match=models.MatchValue(value="POLICY_ZONE"),
+                )
+            ]
+        )
+
+        hits=store.search_sparse(
+            "điều kiện xét tuyển",
+            limit=7,
+            query_filter=query_filter,
+        )
+
+        call=fake.query_calls[0]
+        assert call["using"] == "bm25"
+        assert call["query"] == store.contract.bm25_spec.document(
+            "điều kiện xét tuyển"
+        )
+        assert call["query_filter"] == query_filter
+        assert call["limit"] == 7
+        assert hits[0].point_id == chunk.chunk_id
+        assert hits[0].score == pytest.approx(8.5)
+
+    def test_hybrid_search_uses_dense_and_bm25_prefetch_with_explicit_rrf_k(self) -> None:
+        """Production candidate phải thực hiện một Qdrant query với RRF k đã khóa."""
+
+        store,fake=make_store(contract=make_hybrid_contract())
+        chunk=make_chunk()
+        fake.query_response=[
+            SimpleNamespace(
+                id=chunk.chunk_id,
+                score=0.0328,
+                payload=store.build_payload(chunk),
+                vector=None,
+            )
+        ]
+
+        hits=store.search_hybrid(
+            dense_query_vector=[1.0,0.0,0.0],
+            sparse_query_text="học bổng khuyến khích học tập",
+            dense_limit=30,
+            sparse_limit=30,
+            limit=10,
+            rrf_k=60,
+        )
+
+        call=fake.query_calls[0]
+        assert call["query"] == models.RrfQuery(rrf=models.Rrf(k=60))
+        assert call["limit"] == 10
+        assert len(call["prefetch"]) == 2
+
+        dense_prefetch,sparse_prefetch=call["prefetch"]
+        assert dense_prefetch.query == [1.0,0.0,0.0]
+        assert dense_prefetch.using == DEFAULT_DENSE_VECTOR_NAME
+        assert dense_prefetch.limit == 30
+        assert sparse_prefetch.query == store.contract.bm25_spec.document(
+            "học bổng khuyến khích học tập"
+        )
+        assert sparse_prefetch.using == "bm25"
+        assert sparse_prefetch.limit == 30
+        assert hits[0].point_id == chunk.chunk_id
 
     @pytest.mark.parametrize("limit",[True,False,0,-1,1.5])
     def test_dense_search_rejects_invalid_limit(self,limit: Any) -> None:

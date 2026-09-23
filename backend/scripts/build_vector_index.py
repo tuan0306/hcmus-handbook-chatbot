@@ -179,6 +179,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--vectors", type=Path, default=DEFAULT_VECTORS)
     parser.add_argument("--embedding-metadata", type=Path, default=DEFAULT_METADATA)
     parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument("--mode", choices=["dense", "hybrid"], default="dense", help="Chế độ build index")
     parser.add_argument("--qdrant-url", default=os.getenv("QDRANT_URL"))
     parser.add_argument("--qdrant-api-key", default=os.getenv("QDRANT_API_KEY") or None)
     parser.add_argument("--qdrant-timeout", type=float, default=60.0)
@@ -192,6 +193,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--skip-idempotency-check", action="store_true")
     parser.add_argument("--overwrite-report", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--cloud-inference", action="store_true", help="Kích hoạt cloud inference cho Qdrant Cloud")
     return parser.parse_args()
 
 
@@ -259,7 +261,7 @@ def validate_metadata_manifest(metadata: ArtifactMetadata, manifest: IngestionMa
 
 def validate_vectors(vectors: np.ndarray, metadata: ArtifactMetadata) -> FloatMatrix:
     """Kiểm tra dtype, shape, finite, zero và norm của vectors."""
-    
+
     if vectors.dtype != np.float32 or vectors.shape != (metadata.chunk_count, metadata.vector_dimension):
         raise ArtifactError(f"Vector matrix sai dtype/shape: dtype={vectors.dtype}, shape={vectors.shape}.")
     if not np.isfinite(vectors).all():
@@ -275,7 +277,7 @@ def validate_vectors(vectors: np.ndarray, metadata: ArtifactMetadata) -> FloatMa
 
 def load_npz(path: Path, metadata: ArtifactMetadata) -> tuple[FloatMatrix, np.ndarray, np.ndarray]:
     """Đọc NPZ không pickle và xác minh file/content hashes."""
-    
+
     if not path.is_file():
         raise FileNotFoundError(f"Không tìm thấy NPZ: {path.resolve()}")
     if path.name != metadata.vectors_file or path.stat().st_size != metadata.vectors_file_size_bytes:
@@ -372,7 +374,7 @@ def is_transient(error: BaseException) -> bool:
 
 def upsert_with_retry(store: QdrantVectorStore, points: Sequence[VectorPoint], args: argparse.Namespace) -> tuple[int, int]:
     """Upsert một batch và retry hữu hạn chỉ với transient error."""
-    
+
     retries = 0
     rng = random.Random(42)
     while True:
@@ -389,7 +391,7 @@ def upsert_with_retry(store: QdrantVectorStore, points: Sequence[VectorPoint], a
 
 def upload(store: QdrantVectorStore, chunks: Sequence[Chunk], vectors: FloatMatrix, args: argparse.Namespace, label: str) -> dict[str, Any]:
     """Build và upsert toàn bộ points theo batch, giữ đúng row order."""
-    
+
     started = perf_counter()
     uploaded = retries = 0
     for number, (start, end) in enumerate(batch_ranges(len(chunks), args.upsert_batch_size), 1):
@@ -409,25 +411,42 @@ def sample_indexes(total: int, count: int) -> tuple[int, ...]:
     return tuple(sorted({round(index * (total - 1) / (count - 1)) for index in range(count)}))
 
 
-def verify_samples(store: QdrantVectorStore, chunks: Sequence[Chunk], vectors: FloatMatrix, indexes: Sequence[int]) -> dict[str, Any]:
+def verify_samples(store: QdrantVectorStore, chunks: Sequence[Chunk], vectors: FloatMatrix, indexes: Sequence[int], args: argparse.Namespace) -> dict[str, Any]:
     """Đối chiếu payload và vector Qdrant với artifact gốc."""
+
     ids = [chunks[index].chunk_id for index in indexes]
-    hits = store.retrieve(ids, with_vectors=True)
-    if len(hits) != len(ids):
+    # Lấy raw points để verify tất cả named vectors (dense + sparse)
+    raw_points = store._client.retrieve(
+        collection_name=store.collection_name,
+        ids=ids,
+        with_payload=True,
+        with_vectors=True
+    )
+    if len(raw_points) != len(ids):
         raise VerificationError("Không retrieve đủ sample points.")
-    by_id: dict[str, SearchHit] = {hit.point_id: hit for hit in hits}
+    by_id = {str(point.id): point for point in raw_points}
     maximum_error = 0.0
     for index in indexes:
         chunk = chunks[index]
-        hit = by_id[chunk.chunk_id]
-        if dict(hit.payload) != store.build_payload(chunk):
+        point = by_id[chunk.chunk_id]
+        if dict(point.payload) != store.build_payload(chunk):
             raise VerificationError(f"Payload mismatch: {chunk.chunk_id}.")
-        if hit.vector is None:
-            raise VerificationError(f"Point thiếu vector: {chunk.chunk_id}.")
-        error = float(np.max(np.abs(np.asarray(hit.vector, dtype=np.float64) - vectors[index].astype(np.float64))))
+
+        point_vectors = point.vector or {}
+        dense_vector = point_vectors.get(store._contract.vector_name) if isinstance(point_vectors, dict) else point_vectors
+        if not dense_vector:
+            raise VerificationError(f"Point thiếu dense vector: {chunk.chunk_id}.")
+
+        error = float(np.max(np.abs(np.asarray(dense_vector, dtype=np.float64) - vectors[index].astype(np.float64))))
         maximum_error = max(maximum_error, error)
         if error > 1e-6:
             raise VerificationError(f"Vector round-trip mismatch: {chunk.chunk_id}, error={error}.")
+
+        if args.mode == "hybrid" and store._contract.bm25_spec is not None:
+            sparse_vector = point_vectors.get(store._contract.bm25_spec.vector_name) if isinstance(point_vectors, dict) else None
+            if not sparse_vector:
+                raise VerificationError(f"Point thiếu sparse vector BM25: {chunk.chunk_id}.")
+
     return {"count": len(indexes), "vector_max_abs_error": maximum_error}
 
 
@@ -473,7 +492,7 @@ def safe_url(value: str) -> str:
 
 def preflight(args: argparse.Namespace) -> tuple[IngestionManifest, ArtifactMetadata, tuple[Chunk, ...], FloatMatrix, CollectionContract]:
     """Xác minh manifest/corpus/NPZ và tạo contract mà không gọi Qdrant."""
-    
+
     manifest = load_ingestion_manifest(args.manifest)
     inspection = validate_corpus_against_manifest(
         manifest=manifest, source_path=args.source, chunks_path=args.chunks,
@@ -494,9 +513,12 @@ def preflight(args: argparse.Namespace) -> tuple[IngestionManifest, ArtifactMeta
     )
     if spec.fingerprint != metadata.embedding_fingerprint:
         raise ArtifactError("EmbeddingModelSpec fingerprint không khớp metadata.")
+    from src.retrieval.bm25 import Bm25Spec
+    bm25_spec = Bm25Spec() if getattr(args, "mode", "dense") == "hybrid" else None
     contract = CollectionContract.from_manifest_and_embedding(
         manifest=manifest, embedding_spec=spec,
         collection_prefix=args.collection_prefix, vector_name="dense", on_disk_vectors=False,
+        bm25_spec=bm25_spec,
     )
     return manifest, metadata, chunks, vectors, contract
 
@@ -518,7 +540,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "corpus_sha256": manifest.chunks_sha256, "vectors_sha256": metadata.vectors_sha256,
         "embedding_fingerprint": metadata.embedding_fingerprint,
         "collection_name": contract.collection_name, "alias_promoted": False,
+        "mode": args.mode,
     }
+    if contract.bm25_spec:
+        base["bm25_config"] = {
+            "vector_name": contract.bm25_spec.vector_name,
+            "fingerprint": contract.bm25_spec.fingerprint,
+        }
     if args.dry_run:
         print("Dry run PASS; không kết nối hoặc ghi Qdrant.")
         return {**base, "status": "dry_run_passed", "completed_at": utc_now(), "elapsed_seconds": perf_counter() - started}
@@ -527,6 +555,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         connection=QdrantConnectionConfig(
             url=str(args.qdrant_url), api_key=args.qdrant_api_key,
             timeout_seconds=args.qdrant_timeout, prefer_grpc=args.prefer_grpc,
+            cloud_inference=args.cloud_inference,
         ),
     )
     created = store.create_collection(wait=True)
@@ -536,16 +565,18 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if count_first != len(chunks):
         raise VerificationError(f"Count sai sau upsert: {count_first}/{len(chunks)}.")
     count_final = count_first
+
     if not args.skip_idempotency_check:
         passes.append(upload(store, chunks, vectors, args, "idempotency"))
         count_final = store.count(exact=True)
         if count_final != count_first:
             raise VerificationError("Idempotency upsert làm thay đổi point count.")
+
     indexes = sample_indexes(len(chunks), args.sample_size)
     verification = store.verify_collection(
         expected_count=len(chunks), sample_point_ids=[chunks[index].chunk_id for index in indexes]
     )
-    samples = verify_samples(store, chunks, vectors, indexes)
+    samples = verify_samples(store, chunks, vectors, indexes, args)
     tables = verify_tables(store, chunks)
     print("Vector index build PASS")
     print(f"Point count : {count_final}")
@@ -555,7 +586,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     return {
         **base, "status": "verified", "completed_at": utc_now(),
         "elapsed_seconds": perf_counter() - started,
-        "qdrant": {"url": safe_url(str(args.qdrant_url)), "created": created, "count_before": count_before, "count_after": count_final},
+        "qdrant": {
+            "url": safe_url(str(args.qdrant_url)),
+            "created": created,
+            "count_before": count_before,
+            "count_after": count_final,
+            "cloud_inference": getattr(store._client, "cloud_inference", False) or False
+        },
         "upsert_passes": passes,
         "verification": {"collection": asdict(verification), "samples": samples, "tables": tables},
     }
