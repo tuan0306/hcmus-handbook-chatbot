@@ -85,6 +85,8 @@ data/evaluation/hybrid_s2_test_cap.json
 data/evaluation/hybrid_s2_test_cap_failures.jsonl
 data/evaluation/hybrid_retrieval_a2.json
 data/evaluation/hybrid_retrieval_a2_failures.jsonl
+data/evaluation/integrated_a3.json
+data/evaluation/integrated_a3_failures.jsonl
 !data/raw/STSV2025_ONLINE.pdf
 
 # 5. Testing & RAG Evaluation (Ragas / Pytest)

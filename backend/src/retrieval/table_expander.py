@@ -3,13 +3,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 from time import perf_counter
-from typing import Optional, Protocol
+from typing import Optional, Protocol, Sequence
 
 from src.retrieval.dense_retriever import (
     DenseRetrievalResult,
     RetrievedChunk,
     map_search_hit,
 )
+from src.retrieval.hybrid_retriever import HybridRetrievalResult
 from src.retrieval.vector_store import DEFAULT_ALIAS_NAME, SearchHit
 
 
@@ -26,12 +27,20 @@ class TableExpansionValidationError(TableExpansionError):
     """Input, cấu hình hoặc sibling payload vi phạm expansion contract."""
 
 
+class BaseRetrievalResult(Protocol):
+    """Protocol thay thế cho DenseRetrievalResult/HybridRetrievalResult để giảm coupling."""
+    @property
+    def query(self) -> str: ...
+    @property
+    def hits(self) -> Sequence[RetrievedChunk]: ...
+
+
 class ExpansionSource(str, Enum):
     """Nguồn đưa một candidate vào ranking sau expansion."""
 
-    DENSE = "dense"
+    BASE = "base"
     TABLE_SIBLING = "table_sibling"
-    DENSE_AND_TABLE_SIBLING = "dense_and_table_sibling"
+    BASE_AND_TABLE_SIBLING = "base_and_table_sibling"
 
 
 class TableSiblingStore(Protocol):
@@ -96,13 +105,13 @@ class TableExpansionConfig:
 
 @dataclass(frozen=True, slots=True)
 class ExpandedCandidate:
-    """Candidate sau expansion với dense và expansion provenance tách biệt."""
+    """Candidate sau expansion với base và expansion provenance tách biệt."""
 
     chunk: RetrievedChunk
     source: ExpansionSource
     final_rank: int
-    dense_rank: Optional[int]
-    dense_score: Optional[float]
+    base_rank: Optional[int]
+    base_score: Optional[float]
     seed_chunk_id: Optional[str]
     table_group_id: Optional[str]
     expansion_reason: Optional[str]
@@ -113,9 +122,11 @@ class TableExpansionStats:
     """Thống kê bounded expansion dùng cho evaluation và observability."""
 
     seed_group_count: int
+    seed_chunk_ids: tuple[str, ...]
+    seed_group_ids: tuple[str, ...]
     queried_group_count: int
     added_sibling_count: int
-    promoted_dense_sibling_count: int
+    promoted_base_sibling_count: int
     duplicate_count: int
     skipped_by_sibling_budget: int
     skipped_by_total_budget: int
@@ -130,17 +141,17 @@ class TableExpansionStats:
 
 @dataclass(frozen=True, slots=True)
 class TableExpansionResult:
-    """Kết quả A1 giữ cả dense baseline và expanded candidate ranking."""
+    """Kết quả A1/A3 giữ cả base retrieval result và expanded candidate ranking."""
 
     query: str
-    dense_result: DenseRetrievalResult
+    base_result: BaseRetrievalResult
     candidates: tuple[ExpandedCandidate, ...]
     stats: TableExpansionStats
 
     @property
-    def dense_candidate_count(self) -> int:
-        """Trả số candidates trong A0 input."""
-        return len(self.dense_result.hits)
+    def base_candidate_count(self) -> int:
+        """Trả số candidates trong baseline input."""
+        return len(self.base_result.hits)
 
     @property
     def expanded_candidate_count(self) -> int:
@@ -156,19 +167,19 @@ class _SelectedSibling:
     seed: RetrievedChunk
 
 
-def _dense_candidate(
+def _base_candidate(
     chunk: RetrievedChunk,
     *,
     final_rank: int,
 ) -> ExpandedCandidate:
-    """Bọc một A0 hit thành candidate có dense provenance đầy đủ."""
+    """Bọc một base hit thành candidate có base provenance đầy đủ."""
 
     return ExpandedCandidate(
         chunk=chunk,
-        source=ExpansionSource.DENSE,
+        source=ExpansionSource.BASE,
         final_rank=final_rank,
-        dense_rank=chunk.rank,
-        dense_score=chunk.score,
+        base_rank=chunk.rank,
+        base_score=chunk.score,
         seed_chunk_id=None,
         table_group_id=chunk.table_group_id,
         expansion_reason=None,
@@ -197,7 +208,7 @@ def _sibling_priority(
 
 
 class TableSiblingExpander:
-    """Mở rộng bounded table parts từ A0 dense seeds có logical group."""
+    """Mở rộng bounded table parts từ base table seeds có logical group."""
 
     def __init__(
         self,
@@ -224,15 +235,15 @@ class TableSiblingExpander:
 
     @staticmethod
     def _seed_groups(
-        dense_result: DenseRetrievalResult,
+        retrieval_result: BaseRetrievalResult,
         *,
         limit: int,
     ) -> tuple[RetrievedChunk, ...]:
-        """Chọn earliest dense table seed cho từng group trong quota."""
+        """Chọn earliest base table seed cho từng group trong quota."""
         
         seeds: list[RetrievedChunk] = []
         seen_groups: set[str] = set()
-        for hit in dense_result.hits:
+        for hit in retrieval_result.hits:
             group_id = hit.table_group_id
             if not hit.is_table or group_id is None or group_id in seen_groups:
                 continue
@@ -274,36 +285,36 @@ class TableSiblingExpander:
 
         return tuple(siblings), duplicate_count
 
-    def expand(self, dense_result: DenseRetrievalResult) -> TableExpansionResult:
-        """Expand table siblings có giới hạn và bảo toàn A0 provenance."""
-        if not isinstance(dense_result, DenseRetrievalResult):
+    def expand(self, retrieval_result: BaseRetrievalResult) -> TableExpansionResult:
+        """Expand table siblings có giới hạn và bảo toàn provenance."""
+        if not isinstance(getattr(retrieval_result, "hits", None), Sequence):
             raise TableExpansionValidationError(
-                "dense_result phải là DenseRetrievalResult."
+                "retrieval_result phải tuân thủ BaseRetrievalResult protocol."
             )
-        if len(dense_result.hits) > self._config.max_total_candidates:
+        if len(retrieval_result.hits) > self._config.max_total_candidates:
             raise TableExpansionValidationError(
-                "max_total_candidates nhỏ hơn số dense candidates; "
-                "expansion không được làm mất A0 dense results."
+                "max_total_candidates nhỏ hơn số base candidates; "
+                "expansion không được làm mất base results."
             )
 
         started = perf_counter()
         seeds = self._seed_groups(
-            dense_result,
+            retrieval_result,
             limit=self._config.max_seed_groups,
         )
-        dense_by_id = {hit.chunk_id: hit for hit in dense_result.hits}
+        base_by_id = {hit.chunk_id: hit for hit in retrieval_result.hits}
 
         selected_by_seed: dict[str, list[_SelectedSibling]] = {}
         promoted_ids: set[str] = set()
         failed_group_ids: list[str] = []
         queried_group_count = 0
         added_sibling_count = 0
-        promoted_dense_sibling_count = 0
+        promoted_base_sibling_count = 0
         duplicate_count = 0
         skipped_by_sibling_budget = 0
         skipped_by_total_budget = 0
         remaining_new_slots = (
-            self._config.max_total_candidates - len(dense_result.hits)
+            self._config.max_total_candidates - len(retrieval_result.hits)
         )
 
         for seed in seeds:
@@ -345,13 +356,13 @@ class TableSiblingExpander:
 
             accepted: list[_SelectedSibling] = []
             for sibling in selected:
-                dense_sibling = dense_by_id.get(sibling.chunk_id)
-                if dense_sibling is not None:
+                base_sibling = base_by_id.get(sibling.chunk_id)
+                if base_sibling is not None:
                     accepted.append(
-                        _SelectedSibling(chunk=dense_sibling, seed=seed)
+                        _SelectedSibling(chunk=base_sibling, seed=seed)
                     )
-                    promoted_ids.add(dense_sibling.chunk_id)
-                    promoted_dense_sibling_count += 1
+                    promoted_ids.add(base_sibling.chunk_id)
+                    promoted_base_sibling_count += 1
                     duplicate_count += 1
                     continue
 
@@ -366,31 +377,31 @@ class TableSiblingExpander:
                 selected_by_seed[seed.chunk_id] = accepted
 
         ordered: list[ExpandedCandidate] = []
-        for dense_hit in dense_result.hits:
-            if dense_hit.chunk_id in promoted_ids:
+        for base_hit in retrieval_result.hits:
+            if base_hit.chunk_id in promoted_ids:
                 continue
 
             ordered.append(
-                _dense_candidate(dense_hit, final_rank=len(ordered) + 1)
+                _base_candidate(base_hit, final_rank=len(ordered) + 1)
             )
-            for selected in selected_by_seed.get(dense_hit.chunk_id, ()):
-                dense_sibling = dense_by_id.get(selected.chunk.chunk_id)
-                if dense_sibling is None:
+            for selected in selected_by_seed.get(base_hit.chunk_id, ()):
+                base_sibling = base_by_id.get(selected.chunk.chunk_id)
+                if base_sibling is None:
                     source = ExpansionSource.TABLE_SIBLING
-                    dense_rank = None
-                    dense_score = None
+                    base_rank = None
+                    base_score = None
                 else:
-                    source = ExpansionSource.DENSE_AND_TABLE_SIBLING
-                    dense_rank = dense_sibling.rank
-                    dense_score = dense_sibling.score
+                    source = ExpansionSource.BASE_AND_TABLE_SIBLING
+                    base_rank = base_sibling.rank
+                    base_score = base_sibling.score
 
                 ordered.append(
                     ExpandedCandidate(
                         chunk=selected.chunk,
                         source=source,
                         final_rank=len(ordered) + 1,
-                        dense_rank=dense_rank,
-                        dense_score=dense_score,
+                        base_rank=base_rank,
+                        base_score=base_score,
                         seed_chunk_id=selected.seed.chunk_id,
                         table_group_id=selected.seed.table_group_id,
                         expansion_reason="same_table_group",
@@ -400,9 +411,11 @@ class TableSiblingExpander:
         elapsed_seconds = perf_counter() - started
         stats = TableExpansionStats(
             seed_group_count=len(seeds),
+            seed_chunk_ids=tuple(s.chunk_id for s in seeds),
+            seed_group_ids=tuple(s.table_group_id for s in seeds if s.table_group_id is not None),
             queried_group_count=queried_group_count,
             added_sibling_count=added_sibling_count,
-            promoted_dense_sibling_count=promoted_dense_sibling_count,
+            promoted_base_sibling_count=promoted_base_sibling_count,
             duplicate_count=duplicate_count,
             skipped_by_sibling_budget=skipped_by_sibling_budget,
             skipped_by_total_budget=skipped_by_total_budget,
@@ -410,8 +423,8 @@ class TableSiblingExpander:
             elapsed_seconds=elapsed_seconds,
         )
         return TableExpansionResult(
-            query=dense_result.query,
-            dense_result=dense_result,
+            query=retrieval_result.query,
+            base_result=retrieval_result,
             candidates=tuple(ordered),
             stats=stats,
         )

@@ -311,14 +311,14 @@ def _expansion_trace(
         "primary_rank_delta": _rank_delta(
             dense_evaluation.primary_rank, expanded_evaluation.primary_rank
         ),
-        "dense_candidate_count": result.dense_candidate_count,
+        "base_candidate_count": result.base_candidate_count,
         "expanded_candidate_count": result.expanded_candidate_count,
         "candidate_inflation": (
-            result.expanded_candidate_count - result.dense_candidate_count
+            result.expanded_candidate_count - result.base_candidate_count
         ),
         "candidate_inflation_ratio": (
-            result.expanded_candidate_count / result.dense_candidate_count
-            if result.dense_candidate_count
+            result.expanded_candidate_count / result.base_candidate_count
+            if result.base_candidate_count
             else 1.0
         ),
         "expansion": stats,
@@ -390,7 +390,7 @@ def _expansion_summary(
     """Tổng hợp expansion volume, failure và latency cho toàn gold set."""
     elapsed_ms = [result.stats.elapsed_seconds * 1000.0 for result in results]
     inflation = [
-        result.expanded_candidate_count - result.dense_candidate_count
+        result.expanded_candidate_count - result.base_candidate_count
         for result in results
     ]
     return {

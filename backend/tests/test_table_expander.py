@@ -23,6 +23,7 @@ from src.retrieval.vector_store import (
     SearchHit,
     VectorStoreOperationError,
 )
+from src.retrieval.hybrid_retriever import HybridRetrievalResult
 
 
 GROUP_A = "88608c8b-304b-52f2-a5ed-0b80f1a56f55"
@@ -216,7 +217,7 @@ def make_sibling_hit(
     )
 
 
-def make_dense_result(
+def make_base_result(
     hits: tuple[RetrievedChunk, ...],
     *,
     query: str = "Điểm trung bình 4,5 được xếp loại gì?",
@@ -326,7 +327,7 @@ class TestSeedSelection:
             page=9,
             is_contact_card=True,
         )
-        dense = make_dense_result((body_hit(rank=1), contact))
+        dense = make_base_result((body_hit(rank=1), contact))
 
         result = expander.expand(dense)
 
@@ -335,7 +336,7 @@ class TestSeedSelection:
             BODY_CHUNK,
             CONTACT_CHUNK,
         ]
-        assert all(item.source is ExpansionSource.DENSE for item in result.candidates)
+        assert all(item.source is ExpansionSource.BASE for item in result.candidates)
         assert result.stats.queried_group_count == 0
 
     def test_table_without_group_id_does_not_trigger_lookup(self) -> None:
@@ -346,10 +347,10 @@ class TestSeedSelection:
             payload={**table_seed().payload, "table_group_id": None},
         )
 
-        result = expander.expand(make_dense_result((malformed_seed,)))
+        result = expander.expand(make_base_result((malformed_seed,)))
 
         assert store.calls == []
-        assert result.candidates[0].source is ExpansionSource.DENSE
+        assert result.candidates[0].source is ExpansionSource.BASE
 
     def test_same_group_is_queried_only_once(self) -> None:
         expander, store = make_expander()
@@ -378,7 +379,7 @@ class TestSeedSelection:
             ),
         )
 
-        expander.expand(make_dense_result((first, second)))
+        expander.expand(make_base_result((first, second)))
 
         assert store.calls == [
             {
@@ -399,7 +400,7 @@ class TestSeedSelection:
             page=79,
         )
 
-        expander.expand(make_dense_result((first, second)))
+        expander.expand(make_base_result((first, second)))
 
         assert [call["table_group_id"] for call in store.calls] == [GROUP_A]
 
@@ -427,7 +428,7 @@ class TestExpansionAndProvenance:
             ),
         )
 
-        result = expander.expand(make_dense_result((seed, body)))
+        result = expander.expand(make_base_result((seed, body)))
 
         assert [item.chunk.chunk_id for item in result.candidates] == [
             CHUNK_A1,
@@ -437,8 +438,8 @@ class TestExpansionAndProvenance:
         sibling = result.candidates[1]
         assert sibling.source is ExpansionSource.TABLE_SIBLING
         assert sibling.final_rank == 2
-        assert sibling.dense_rank is None
-        assert sibling.dense_score is None
+        assert sibling.base_rank is None
+        assert sibling.base_score is None
         assert sibling.seed_chunk_id == CHUNK_A1
         assert sibling.table_group_id == GROUP_A
         assert sibling.expansion_reason == "same_table_group"
@@ -473,7 +474,7 @@ class TestExpansionAndProvenance:
         )
 
         result = expander.expand(
-            make_dense_result((seed, body, existing_sibling))
+            make_base_result((seed, body, existing_sibling))
         )
 
         assert [item.chunk.chunk_id for item in result.candidates] == [
@@ -482,11 +483,11 @@ class TestExpansionAndProvenance:
             BODY_CHUNK,
         ]
         promoted = result.candidates[1]
-        assert promoted.source is ExpansionSource.DENSE_AND_TABLE_SIBLING
-        assert promoted.dense_rank == 3
-        assert promoted.dense_score == pytest.approx(0.42)
+        assert promoted.source is ExpansionSource.BASE_AND_TABLE_SIBLING
+        assert promoted.base_rank == 3
+        assert promoted.base_score == pytest.approx(0.42)
         assert promoted.final_rank == 2
-        assert result.stats.promoted_dense_sibling_count == 1
+        assert result.stats.promoted_base_sibling_count == 1
         assert result.stats.duplicate_count == 1
 
     def test_seed_keeps_original_dense_provenance(self) -> None:
@@ -502,12 +503,12 @@ class TestExpansionAndProvenance:
             ),
         )
 
-        result = expander.expand(make_dense_result((seed,)))
+        result = expander.expand(make_base_result((seed,)))
 
         candidate = result.candidates[0]
-        assert candidate.source is ExpansionSource.DENSE
-        assert candidate.dense_rank == 1
-        assert candidate.dense_score == pytest.approx(0.81)
+        assert candidate.source is ExpansionSource.BASE
+        assert candidate.base_rank == 1
+        assert candidate.base_score == pytest.approx(0.81)
         assert candidate.seed_chunk_id is None
         assert candidate.final_rank == 1
 
@@ -537,7 +538,7 @@ class TestExpansionAndProvenance:
             ),
         )
 
-        result = expander.expand(make_dense_result((table_seed(), body_hit())))
+        result = expander.expand(make_base_result((table_seed(), body_hit())))
 
         ids = [item.chunk.chunk_id for item in result.candidates]
         assert len(ids) == len(set(ids))
@@ -587,7 +588,7 @@ class TestBudgets:
             ),
         )
 
-        result = expander.expand(make_dense_result((seed,)))
+        result = expander.expand(make_base_result((seed,)))
 
         assert [item.chunk.chunk_id for item in result.candidates] == [
             CHUNK_A2,
@@ -624,17 +625,17 @@ class TestBudgets:
             ),
         )
 
-        result = expander.expand(make_dense_result((table_seed(), body_hit())))
+        result = expander.expand(make_base_result((table_seed(), body_hit())))
 
         assert len(result.candidates) == 2
         assert result.stats.skipped_by_total_budget >= 1
 
-    def test_dense_candidates_are_not_dropped_when_budget_is_too_small(self) -> None:
+    def test_base_candidates_are_not_dropped_when_budget_is_too_small(self) -> None:
         config = TableExpansionConfig(max_total_candidates=1)
         expander, _ = make_expander(config=config)
-        dense = make_dense_result((table_seed(), body_hit()))
+        dense = make_base_result((table_seed(), body_hit()))
 
-        with pytest.raises(TableExpansionValidationError, match="dense|budget"):
+        with pytest.raises(TableExpansionValidationError, match="base|budget"):
             expander.expand(dense)
 
 
@@ -643,7 +644,7 @@ class TestFailurePolicy:
         expander, store = make_expander(
             config=TableExpansionConfig(fail_open=True)
         )
-        dense = make_dense_result((table_seed(), body_hit()))
+        dense = make_base_result((table_seed(), body_hit()))
         root_error = VectorStoreOperationError("Qdrant timeout")
         store.errors[GROUP_A] = root_error
 
@@ -665,7 +666,7 @@ class TestFailurePolicy:
         store.errors[GROUP_A] = root_error
 
         with pytest.raises(TableExpansionError, match="sibling|table") as caught:
-            expander.expand(make_dense_result((table_seed(),)))
+            expander.expand(make_base_result((table_seed(),)))
 
         assert caught.value.__cause__ is root_error
 
@@ -684,32 +685,80 @@ class TestFailurePolicy:
         )
 
         with pytest.raises(TableExpansionValidationError, match="table_group_id"):
-            expander.expand(make_dense_result((table_seed(),)))
+            expander.expand(make_base_result((table_seed(),)))
 
 
 class TestResultContract:
     def test_keeps_original_dense_result_for_a0_a1_comparison(self) -> None:
         expander, _ = make_expander()
-        dense = make_dense_result((body_hit(rank=1),))
+        dense = make_base_result((body_hit(rank=1),))
 
         result = expander.expand(dense)
 
-        assert result.dense_result is dense
+        assert result.base_result is dense
         assert result.query == dense.query
-        assert result.dense_candidate_count == 1
+        assert result.base_candidate_count == 1
         assert result.expanded_candidate_count == 1
         assert result.stats.elapsed_seconds >= 0.0
 
     def test_result_and_candidates_are_immutable(self) -> None:
         expander, _ = make_expander()
-        result = expander.expand(make_dense_result((body_hit(rank=1),)))
+        result = expander.expand(make_base_result((body_hit(rank=1),)))
 
         with pytest.raises(FrozenInstanceError):
             result.query = "changed"  # type: ignore[misc]
         with pytest.raises(FrozenInstanceError):
             result.candidates[0].final_rank = 10  # type: ignore[misc]
 
-    def test_rejects_non_dense_result_input(self) -> None:
+    def test_rejects_invalid_result_input(self) -> None:
         expander, _ = make_expander()
-        with pytest.raises(TableExpansionValidationError, match="DenseRetrievalResult"):
+        with pytest.raises(TableExpansionValidationError, match="BaseRetrievalResult protocol"):
             expander.expand(object())  # type: ignore[arg-type]
+
+    def test_accepts_hybrid_retrieval_result(self) -> None:
+        expander, store = make_expander()
+        
+        # Tạo HybridRetrievalResult với table seed
+        hits = (
+            table_seed(rank=1, group_id=GROUP_A, part_index=1, part_count=2),
+            body_hit(rank=2),
+        )
+        hybrid = HybridRetrievalResult(
+            query="test hybrid table",
+            hits=hits,
+            embedding_stats=make_embedding_stats(),
+            raw_candidate_count=2,
+            duplicate_count=0,
+        )
+        
+        # Trả về sibling
+        sibling_payload = make_payload(
+            content="Sibling",
+            raw_content="Sibling",
+            page=1,
+            chunk_index=3,
+            is_table=True,
+            is_contact_card=False,
+            table_group_id=GROUP_A,
+            table_part_index=2,
+            table_part_count=2,
+        )
+        store.responses[GROUP_A] = (
+            SearchHit(point_id=CHUNK_A2, score=0.0, payload=sibling_payload),
+        )
+
+        result = expander.expand(hybrid)
+
+        assert result.base_result is hybrid
+        assert result.expanded_candidate_count == 3
+        
+        # Verify rank sequence and provenance
+        ranks = [c.final_rank for c in result.candidates]
+        assert ranks == [1, 2, 3]
+        
+        # Chunk 1 (Table A) -> Chunk 2 (Table A Sibling) -> Chunk 3 (Body)
+        assert result.candidates[0].source == ExpansionSource.BASE
+        assert result.candidates[1].source == ExpansionSource.TABLE_SIBLING
+        assert result.candidates[1].chunk.chunk_id == CHUNK_A2
+        assert result.candidates[2].source == ExpansionSource.BASE
+        assert result.candidates[2].chunk.chunk_id == BODY_CHUNK
