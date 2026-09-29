@@ -524,7 +524,7 @@ class TestCorpusValidation:
 def test_real_gold_batch_matches_locked_corpus() -> None:
     """Guard the reviewed 60-query gold set against corpus drift."""
 
-    project_root = Path(__file__).resolve().parents[2]
+    project_root = Path(__file__).resolve().parents[4]
     evaluation_dir = project_root / "data" / "evaluation"
     processed_dir = project_root / "data" / "processed"
 

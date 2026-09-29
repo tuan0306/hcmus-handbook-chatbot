@@ -1,33 +1,3 @@
-"""
-Integration tests cho QdrantVectorStore với Qdrant server thật.
-
-Mục tiêu:
-- xác nhận collection schema và metadata trên Qdrant thật;
-- xác nhận payload indexes;
-- kiểm tra upsert idempotent;
-- kiểm tra retrieve, dense search, filter và scroll;
-- kiểm tra logical multi-page table siblings;
-- kiểm tra alias promotion, switch và rollback;
-- kiểm tra fail-closed khi collection không khớp contract.
-
-Các test trong file này:
-- không sử dụng Qdrant in-memory;
-- không sử dụng fake client;
-- không truy cập collection production;
-- tạo namespace collection/alias riêng cho từng test session;
-- luôn cố gắng dọn tài nguyên do chính test tạo.
-
-Chạy từ thư mục backend; test tự đọc QDRANT_TEST_URL trong backend/.env:
-
-    ..\\venv\\Scripts\\python.exe -m pytest `
-        tests\\test_vector_store_integration.py `
-        -v `
-        -m integration `
-        --basetemp=tests\\.pytest_tmp_qdrant_integration
-
-Environment variable thật vẫn được ưu tiên vì dotenv dùng override=False.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -54,7 +24,7 @@ from src.database.qdrant.vector_store import (
 )
 
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 load_dotenv(
     dotenv_path=BACKEND_ROOT / ".env",

@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_DIR.parent
 PDF_PATH = PROJECT_ROOT / "data" / "raw" / "STSV2025_ONLINE.pdf"
 EXCLUDED_PAGES = {
