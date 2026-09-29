@@ -55,7 +55,7 @@ from evaluate_dense_retriever import (
     safe_url,
     validate_locked_dataset,
 )
-from src.retrieval.bm25 import Bm25Spec
+from src.retrieval.sparse.bm25 import Bm25Spec
 from src.retrieval.config import (
     load_ingestion_manifest,
     sha256_file,
@@ -65,7 +65,7 @@ from src.retrieval.evaluation_schema import (
     load_gold_dataset,
     validate_gold_dataset_against_corpus,
 )
-from src.retrieval.vector_store import (
+from src.database.qdrant.vector_store import (
     CollectionContract,
     QdrantConnectionConfig,
     QdrantVectorStore,
@@ -89,7 +89,7 @@ DEFAULT_RRF_K = 60
 DEFAULT_METRIC_TOLERANCE = 1e-12
 
 class HybridEvaluationError(RuntimeError):
-    """Base exception cho hybrid evaluation."""
+    """Ngoại lệ cơ sở cho đánh giá hybrid."""
 
 class HybridConfigurationError(HybridEvaluationError):
     """CLI config error."""
@@ -369,7 +369,7 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
 
     bm25_spec = None
     if getattr(args, "sparse_preprocessor", "none") == "vietnamese-segmented":
-        from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSegmentationSpec
+        from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSegmentationSpec
         bm25_spec = Bm25Spec.vietnamese_segmented(VietnameseSegmentationSpec())
     else:
         bm25_spec = Bm25Spec()

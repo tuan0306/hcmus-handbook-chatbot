@@ -9,18 +9,18 @@ import numpy as np
 import pytest
 from qdrant_client import models
 
-from src.retrieval.dense_retriever import (
+from src.retrieval.dense.dense_retriever import (
     DenseRetrievalValidationError,
     RetrievalFilters,
 )
-from src.retrieval.embeddings import EmbeddingAdapter, EmbeddingBatch, EmbeddingBatchStats, EmbeddingModelSpec
-from src.retrieval.hybrid_retriever import (
+from src.embeddings.embeddings import EmbeddingAdapter, EmbeddingBatch, EmbeddingBatchStats, EmbeddingModelSpec
+from src.retrieval.hybrid.hybrid_retriever import (
     HybridRetriever,
     HybridRetrievalConfig,
     HybridRetrievalError,
     HybridRetrievalValidationError,
 )
-from src.retrieval.vector_store import SearchHit
+from src.database.qdrant.vector_store import SearchHit
 from src.ingestion.zone_detector import ZoneType
 
 

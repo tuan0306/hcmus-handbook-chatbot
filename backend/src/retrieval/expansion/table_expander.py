@@ -5,13 +5,13 @@ from enum import Enum
 from time import perf_counter
 from typing import Optional, Protocol, Sequence
 
-from src.retrieval.dense_retriever import (
+from src.retrieval.dense.dense_retriever import (
     DenseRetrievalResult,
     RetrievedChunk,
     map_search_hit,
 )
-from src.retrieval.hybrid_retriever import HybridRetrievalResult
-from src.retrieval.vector_store import DEFAULT_ALIAS_NAME, SearchHit
+from src.retrieval.hybrid.hybrid_retriever import HybridRetrievalResult
+from src.database.qdrant.vector_store import DEFAULT_ALIAS_NAME, SearchHit
 
 
 DEFAULT_MAX_SEED_GROUPS = 3
@@ -74,6 +74,12 @@ class TableExpansionConfig:
     max_total_candidates: int = DEFAULT_MAX_TOTAL_CANDIDATES
     collection_name: str = DEFAULT_ALIAS_NAME
     fail_open: bool = True
+    
+    # Ablation Experiment Flags (P1-P3)
+    expand_target_seeds: bool = True
+    expand_non_target_seeds: bool = True
+    promote_non_target_base_siblings: bool = True
+    add_non_target_new_siblings: bool = True
 
     def __post_init__(self) -> None:
         """Chuẩn hóa alias và kiểm tra toàn bộ expansion budgets."""
@@ -285,7 +291,12 @@ class TableSiblingExpander:
 
         return tuple(siblings), duplicate_count
 
-    def expand(self, retrieval_result: BaseRetrievalResult) -> TableExpansionResult:
+    def expand(
+        self,
+        retrieval_result: BaseRetrievalResult,
+        *,
+        target_group_ids: Optional[set[str]] = None,
+    ) -> TableExpansionResult:
         """Expand table siblings có giới hạn và bảo toàn provenance."""
         if not isinstance(getattr(retrieval_result, "hits", None), Sequence):
             raise TableExpansionValidationError(
@@ -321,6 +332,16 @@ class TableSiblingExpander:
             group_id = seed.table_group_id
             if group_id is None:
                 continue
+                
+            is_target_seed = True
+            if target_group_ids is not None:
+                is_target_seed = group_id in target_group_ids
+                
+            if is_target_seed and not self._config.expand_target_seeds:
+                continue
+            if not is_target_seed and not self._config.expand_non_target_seeds:
+                continue
+                
             queried_group_count += 1
             try:
                 raw_hits = self._vector_store.get_table_siblings(
@@ -348,10 +369,23 @@ class TableSiblingExpander:
             ]
             eligible.sort(key=lambda item: _sibling_priority(item, seed=seed))
 
-            selected = eligible[: self._config.max_siblings_per_group]
+            filtered_eligible = []
+            for sibling in eligible:
+                base_sibling = base_by_id.get(sibling.chunk_id)
+                if base_sibling is not None:
+                    # Base sibling promotion
+                    if not is_target_seed and not self._config.promote_non_target_base_siblings:
+                        continue
+                else:
+                    # New sibling addition
+                    if not is_target_seed and not self._config.add_non_target_new_siblings:
+                        continue
+                filtered_eligible.append(sibling)
+
+            selected = filtered_eligible[: self._config.max_siblings_per_group]
             skipped_by_sibling_budget += max(
                 0,
-                len(eligible) - len(selected),
+                len(filtered_eligible) - len(selected),
             )
 
             accepted: list[_SelectedSibling] = []
@@ -428,3 +462,4 @@ class TableSiblingExpander:
             candidates=tuple(ordered),
             stats=stats,
         )
+

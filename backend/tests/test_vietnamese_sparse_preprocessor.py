@@ -1,4 +1,4 @@
-from src.retrieval.vietnamese_sparse_preprocessor import (
+from src.retrieval.sparse.vietnamese_preprocessor import (
     VietnameseSegmentationSpec,
     VietnameseSparsePreprocessor,
     VietnameseSparsePreprocessorValidationError,

@@ -6,24 +6,24 @@ from typing import Any
 import pytest
 
 from src.ingestion.zone_detector import ZoneType
-from src.retrieval.dense_retriever import (
+from src.retrieval.dense.dense_retriever import (
     DenseRetrievalResult,
     RetrievedChunk,
 )
-from src.retrieval.embeddings import EmbeddingBatchStats
-from src.retrieval.table_expander import (
+from src.embeddings.embeddings import EmbeddingBatchStats
+from src.retrieval.expansion.table_expander import (
     ExpansionSource,
     TableExpansionConfig,
     TableExpansionError,
     TableExpansionValidationError,
     TableSiblingExpander,
 )
-from src.retrieval.vector_store import (
+from src.database.qdrant.vector_store import (
     DEFAULT_ALIAS_NAME,
     SearchHit,
     VectorStoreOperationError,
 )
-from src.retrieval.hybrid_retriever import HybridRetrievalResult
+from src.retrieval.hybrid.hybrid_retriever import HybridRetrievalResult
 
 
 GROUP_A = "88608c8b-304b-52f2-a5ed-0b80f1a56f55"
@@ -717,7 +717,7 @@ class TestResultContract:
 
     def test_accepts_hybrid_retrieval_result(self) -> None:
         expander, store = make_expander()
-        
+
         # Tạo HybridRetrievalResult với table seed
         hits = (
             table_seed(rank=1, group_id=GROUP_A, part_index=1, part_count=2),
@@ -730,7 +730,7 @@ class TestResultContract:
             raw_candidate_count=2,
             duplicate_count=0,
         )
-        
+
         # Trả về sibling
         sibling_payload = make_payload(
             content="Sibling",
@@ -751,14 +751,143 @@ class TestResultContract:
 
         assert result.base_result is hybrid
         assert result.expanded_candidate_count == 3
-        
+
         # Verify rank sequence and provenance
         ranks = [c.final_rank for c in result.candidates]
         assert ranks == [1, 2, 3]
-        
+
         # Chunk 1 (Table A) -> Chunk 2 (Table A Sibling) -> Chunk 3 (Body)
         assert result.candidates[0].source == ExpansionSource.BASE
         assert result.candidates[1].source == ExpansionSource.TABLE_SIBLING
         assert result.candidates[1].chunk.chunk_id == CHUNK_A2
         assert result.candidates[2].source == ExpansionSource.BASE
         assert result.candidates[2].chunk.chunk_id == BODY_CHUNK
+
+
+class TestAblationFlags:
+    """Kiểm thử các rule P1-P3 từ plan.md (bước 8.3)."""
+
+    @pytest.fixture
+    def setup_ablation(self):
+        """Setup 2 table seeds (GROUP_A = target, GROUP_B = non-target)."""
+        store = FakeTableSiblingStore()
+
+        chunk_b3_id = "33333333-3333-3333-3333-333333333333"
+        chunk_b4_id = "44444444-4444-4444-4444-444444444444"
+        chunk_b5_id = "55555555-5555-5555-5555-555555555555"
+
+        hits = (
+            table_seed(chunk_id=CHUNK_A1, rank=1, group_id=GROUP_A, part_index=1, part_count=2),
+            table_seed(chunk_id=CHUNK_B1, rank=2, group_id=GROUP_B, part_index=1, part_count=5),
+            table_seed(chunk_id=CHUNK_B2, rank=3, group_id=GROUP_B, part_index=2, part_count=5), # base sibling of B (distance 1)
+            table_seed(chunk_id=chunk_b3_id, rank=4, group_id=GROUP_B, part_index=3, part_count=5), # base sibling of B (distance 2)
+            body_hit(rank=5),
+        )
+        base_result = make_base_result(hits)
+
+        # Sibling A (added)
+        store.responses[GROUP_A] = (
+            make_sibling_hit(chunk_id=CHUNK_A2, group_id=GROUP_A, part_index=2, part_count=2, page=1),
+        )
+
+        # Sibling B
+        # Raw siblings: B2 (base, dist 1), B3 (base, dist 2), B4 (added, dist 3), B5 (added, dist 4)
+        store.responses[GROUP_B] = (
+            make_sibling_hit(chunk_id=CHUNK_B2, group_id=GROUP_B, part_index=2, part_count=5, page=1),
+            make_sibling_hit(chunk_id=chunk_b3_id, group_id=GROUP_B, part_index=3, part_count=5, page=1),
+            make_sibling_hit(chunk_id=chunk_b4_id, group_id=GROUP_B, part_index=4, part_count=5, page=1),
+            make_sibling_hit(chunk_id=chunk_b5_id, group_id=GROUP_B, part_index=5, part_count=5, page=1),
+        )
+        return store, base_result, chunk_b3_id, chunk_b4_id, chunk_b5_id
+
+    def test_p0_baseline_expands_all(self, setup_ablation):
+        store, base_result, chunk_b3_id, chunk_b4_id, chunk_b5_id = setup_ablation
+        # P0: mọi flag = True, limit = 2
+        config = TableExpansionConfig(
+            max_siblings_per_group=2,
+            expand_target_seeds=True,
+            expand_non_target_seeds=True,
+            promote_non_target_base_siblings=True,
+            add_non_target_new_siblings=True,
+        )
+        expander = TableSiblingExpander(vector_store=store, config=config)
+        result = expander.expand(base_result, target_group_ids={GROUP_A})
+
+        # Target (A) expander: adds A2
+        # Non-Target (B) expander: promotes B2, B3 (budget 2, so B4, B5 are skipped)
+        # Expected ranks: A1, A2, B1, B2, B3, body
+        assert result.expanded_candidate_count == 6
+        assert result.candidates[1].chunk.chunk_id == CHUNK_A2
+        assert result.candidates[3].chunk.chunk_id == CHUNK_B2
+        assert result.candidates[4].chunk.chunk_id == chunk_b3_id
+
+    def test_p1_no_non_target_expansion(self, setup_ablation):
+        store, base_result, chunk_b3_id, chunk_b4_id, chunk_b5_id = setup_ablation
+        config = TableExpansionConfig(
+            max_siblings_per_group=2,
+            expand_target_seeds=True,
+            expand_non_target_seeds=False, # P1
+            promote_non_target_base_siblings=True,
+            add_non_target_new_siblings=True,
+        )
+        expander = TableSiblingExpander(vector_store=store, config=config)
+        result = expander.expand(base_result, target_group_ids={GROUP_A})
+
+        # Non-target (B) is NOT expanded at all
+        # Expected ranks: A1, A2, B1, B2 (base), B3 (base), body
+        assert result.expanded_candidate_count == 6
+        assert result.candidates[1].chunk.chunk_id == CHUNK_A2
+        assert result.candidates[2].chunk.chunk_id == CHUNK_B1
+        assert result.candidates[3].chunk.chunk_id == CHUNK_B2
+        assert result.candidates[3].source == ExpansionSource.BASE
+        assert result.candidates[4].chunk.chunk_id == chunk_b3_id
+        assert result.candidates[4].source == ExpansionSource.BASE
+
+    def test_p2_no_non_target_base_promotion(self, setup_ablation):
+        store, base_result, chunk_b3_id, chunk_b4_id, chunk_b5_id = setup_ablation
+        config = TableExpansionConfig(
+            max_siblings_per_group=2,
+            expand_target_seeds=True,
+            expand_non_target_seeds=True,
+            promote_non_target_base_siblings=False, # P2
+            add_non_target_new_siblings=True,
+        )
+        expander = TableSiblingExpander(vector_store=store, config=config)
+        result = expander.expand(base_result, target_group_ids={GROUP_A})
+
+        # B expands: B2 and B3 (base) are NOT promoted. B4 and B5 (added) are selected to fill the quota of 2!
+        # Ranks: A1, A2, B1, B4 (added), B5 (added), B2 (base), B3 (base), body
+        assert result.expanded_candidate_count == 8
+        assert result.candidates[1].chunk.chunk_id == CHUNK_A2
+        assert result.candidates[2].chunk.chunk_id == CHUNK_B1
+        assert result.candidates[3].chunk.chunk_id == chunk_b4_id
+        assert result.candidates[3].source == ExpansionSource.TABLE_SIBLING
+        assert result.candidates[4].chunk.chunk_id == chunk_b5_id
+        assert result.candidates[4].source == ExpansionSource.TABLE_SIBLING
+        assert result.candidates[5].chunk.chunk_id == CHUNK_B2
+        assert result.candidates[5].source == ExpansionSource.BASE
+        assert result.candidates[6].chunk.chunk_id == chunk_b3_id
+        assert result.candidates[6].source == ExpansionSource.BASE
+
+    def test_p3_no_non_target_added_siblings(self, setup_ablation):
+        store, base_result, chunk_b3_id, chunk_b4_id, chunk_b5_id = setup_ablation
+        config = TableExpansionConfig(
+            max_siblings_per_group=2,
+            expand_target_seeds=True,
+            expand_non_target_seeds=True,
+            promote_non_target_base_siblings=True,
+            add_non_target_new_siblings=False, # P3
+        )
+        expander = TableSiblingExpander(vector_store=store, config=config)
+        result = expander.expand(base_result, target_group_ids={GROUP_A})
+
+        # B expands: B2 and B3 (base) are promoted. B4 and B5 are skipped (since added is False, but also budget is 2).
+        assert result.expanded_candidate_count == 6
+        assert result.candidates[1].chunk.chunk_id == CHUNK_A2
+        assert result.candidates[2].chunk.chunk_id == CHUNK_B1
+        assert result.candidates[3].chunk.chunk_id == CHUNK_B2
+        assert result.candidates[3].source == ExpansionSource.BASE_AND_TABLE_SIBLING
+        assert result.candidates[4].chunk.chunk_id == chunk_b3_id
+        assert result.candidates[4].source == ExpansionSource.BASE_AND_TABLE_SIBLING
+
+

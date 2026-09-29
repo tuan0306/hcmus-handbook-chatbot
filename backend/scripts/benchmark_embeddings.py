@@ -73,7 +73,7 @@ from src.retrieval.config import (
     sha256_file,
     validate_corpus_against_manifest,
 )
-from src.retrieval.embeddings import (
+from src.embeddings.embeddings import (
     EmbeddingBatch,
     EmbeddingModelSpec,
     SentenceTransformerEmbeddingAdapter,

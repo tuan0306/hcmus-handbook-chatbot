@@ -11,7 +11,7 @@ from pyvi import ViTokenizer
 
 
 class VietnameseSparsePreprocessorError(RuntimeError):
-    """Base error cho preprocessor."""
+    """Lỗi cơ sở cho bộ tiền xử lý."""
 
 
 class VietnameseSparsePreprocessorValidationError(VietnameseSparsePreprocessorError):

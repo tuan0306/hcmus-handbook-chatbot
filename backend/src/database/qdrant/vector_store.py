@@ -17,10 +17,10 @@ from numpy.typing import NDArray
 from qdrant_client import QdrantClient, models
 
 from src.ingestion.schema import Chunk
-from src.retrieval.bm25 import Bm25Spec
+from src.retrieval.sparse.bm25 import Bm25Spec
 from src.retrieval.config import IngestionManifest
-from src.retrieval.embeddings import EmbeddingModelSpec
-from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSparsePreprocessor
+from src.embeddings.embeddings import EmbeddingModelSpec
+from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSparsePreprocessor
 
 FloatVector=NDArray[np.float32]
 
@@ -1115,7 +1115,7 @@ class QdrantVectorStore:
             if self._contract.bm25_spec is not None:
                 sparse_text = chunk.content
                 if preprocessor is not None:
-                    from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSparsePreprocessorError
+                    from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSparsePreprocessorError
                     try:
                         sparse_text = preprocessor.segment(sparse_text)
                     except VietnameseSparsePreprocessorError as exc:
@@ -1391,7 +1391,7 @@ class QdrantVectorStore:
         search_text = query_text
         if bm25_spec.segmentation is not None:
             preprocessor = VietnameseSparsePreprocessor(bm25_spec.segmentation)
-            from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSparsePreprocessorError
+            from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSparsePreprocessorError
             try:
                 search_text = preprocessor.segment(search_text)
             except VietnameseSparsePreprocessorError as exc:
@@ -1453,7 +1453,7 @@ class QdrantVectorStore:
         search_sparse_text = sparse_query_text
         if bm25_spec.segmentation is not None:
             preprocessor = VietnameseSparsePreprocessor(bm25_spec.segmentation)
-            from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSparsePreprocessorError
+            from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSparsePreprocessorError
             try:
                 search_sparse_text = preprocessor.segment(search_sparse_text)
             except VietnameseSparsePreprocessorError as exc:

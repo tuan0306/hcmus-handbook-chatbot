@@ -67,11 +67,11 @@ from src.retrieval.config import (  # noqa: E402
     sha256_file,
     validate_corpus_against_manifest,
 )
-from src.retrieval.dense_retriever import (  # noqa: E402
+from src.retrieval.dense.dense_retriever import (  # noqa: E402
     DenseRetrievalConfig,
     DenseRetriever,
 )
-from src.retrieval.embeddings import (  # noqa: E402
+from src.embeddings.embeddings import (  # noqa: E402
     SentenceTransformerEmbeddingAdapter,
 )
 from src.retrieval.evaluation_schema import (  # noqa: E402
@@ -80,14 +80,14 @@ from src.retrieval.evaluation_schema import (  # noqa: E402
     load_gold_dataset,
     validate_gold_dataset_against_corpus,
 )
-from src.retrieval.table_expander import (  # noqa: E402
+from src.retrieval.expansion.table_expander import (  # noqa: E402
     ExpandedCandidate,
     ExpansionSource,
     TableExpansionConfig,
     TableExpansionResult,
     TableSiblingExpander,
 )
-from src.retrieval.vector_store import (  # noqa: E402
+from src.database.qdrant.vector_store import (  # noqa: E402
     CollectionContract,
     DEFAULT_ALIAS_NAME,
     QdrantConnectionConfig,
@@ -111,7 +111,7 @@ REGRESSION_GUARD_CATEGORIES = ("body", "body_cross_page", "contact")
 
 
 class TableExpansionEvaluationError(RuntimeError):
-    """Base exception của A1 table-expansion evaluation."""
+    """Base exception của A1 đánh giá Table Expansion."""
 
 
 class TableExpansionGateError(TableExpansionEvaluationError):
@@ -594,7 +594,7 @@ def _failure_record(
 def _preflight(
     args: argparse.Namespace,
 ) -> tuple[GoldDataset, Any, Any, CollectionContract, Mapping[str, Any]]:
-    """Validate corpus, gold set và locked retrieval artifacts trước runtime."""
+    """Validate corpus, gold set và artifact truy hồi đã khóa trước runtime."""
     manifest = load_ingestion_manifest(args.manifest)
     validate_corpus_against_manifest(
         manifest=manifest,

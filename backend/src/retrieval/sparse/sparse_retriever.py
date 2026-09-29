@@ -5,13 +5,13 @@ from typing import Optional, Protocol
 
 from qdrant_client import models
 
-from src.retrieval.dense_retriever import (
+from src.retrieval.dense.dense_retriever import (
     RetrievedChunk,
     RetrievalFilters,
     normalize_query,
     map_search_hit,
 )
-from src.retrieval.vector_store import (
+from src.database.qdrant.vector_store import (
     DEFAULT_ALIAS_NAME,
     SearchHit,
 )

@@ -7,7 +7,7 @@ from typing import Any, Sequence
 import numpy as np
 import pytest
 
-from src.retrieval.embeddings import (
+from src.embeddings.embeddings import (
     EmbeddingAdapter,
     EmbeddingBatch,
     EmbeddingBatchStats,

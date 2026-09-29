@@ -16,9 +16,9 @@ from src.retrieval.config import (
     IngestionManifest,
     ValidationSummary,
 )
-from src.retrieval.embeddings import EmbeddingModelSpec
-from src.retrieval.bm25 import Bm25Spec
-from src.retrieval.vector_store import (
+from src.embeddings.embeddings import EmbeddingModelSpec
+from src.retrieval.sparse.bm25 import Bm25Spec
+from src.database.qdrant.vector_store import (
     AliasPromotionError,
     CollectionContract,
     CollectionContractError,
@@ -332,7 +332,7 @@ class TestConnectionAndIndexConfiguration:
             passed_kwargs.update(kwargs)
             return SimpleNamespace()
 
-        monkeypatch.setattr("src.retrieval.vector_store.QdrantClient", mock_qdrant_client)
+        monkeypatch.setattr("src.database.qdrant.vector_store.QdrantClient", mock_qdrant_client)
 
         config = QdrantConnectionConfig(cloud_inference=True)
         config.build_client()
@@ -802,7 +802,7 @@ class TestUpsertAndSearch:
 
     def test_hybrid_search_supports_rrf_weights(self) -> None:
         """Đảm bảo rrf_weights được pass và validate chính xác."""
-        from src.retrieval.vector_store import VectorStoreConfigurationError
+        from src.database.qdrant.vector_store import VectorStoreConfigurationError
         
         store, fake = make_store(contract=make_hybrid_contract())
         chunk = make_chunk()
@@ -1027,8 +1027,8 @@ class TestVerificationAndAliases:
 
 class TestVietnameseSegmentationFailFast:
     def test_build_points_fails_fast_on_tokenizer_error(self) -> None:
-        from src.retrieval.bm25 import Bm25Spec
-        from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSegmentationSpec
+        from src.retrieval.sparse.bm25 import Bm25Spec
+        from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSegmentationSpec
         
         contract = make_hybrid_contract()
         # metadata_payload might be a property or dict, we just don't need it if we are mutating the store contract directly
@@ -1047,20 +1047,20 @@ class TestVietnameseSegmentationFailFast:
             store.build_points(chunks=[chunk], vectors=[[1.0, 0.0, 0.0]])
 
     def test_search_sparse_fails_fast_on_tokenizer_error(self) -> None:
-        from src.retrieval.bm25 import Bm25Spec
+        from src.retrieval.sparse.bm25 import Bm25Spec
         store, fake = make_store()
         object.__setattr__(store._contract, "bm25_spec", Bm25Spec.vietnamese_segmented())
         
-        from src.retrieval.vector_store import VectorStoreOperationError
+        from src.database.qdrant.vector_store import VectorStoreOperationError
         with pytest.raises(VectorStoreOperationError, match="Lỗi tách từ trên query_text"):
             store.search_sparse("   \n  ")
             
     def test_search_hybrid_fails_fast_on_tokenizer_error(self) -> None:
-        from src.retrieval.bm25 import Bm25Spec
+        from src.retrieval.sparse.bm25 import Bm25Spec
         store, fake = make_store()
         object.__setattr__(store._contract, "bm25_spec", Bm25Spec.vietnamese_segmented())
         
-        from src.retrieval.vector_store import VectorStoreOperationError
+        from src.database.qdrant.vector_store import VectorStoreOperationError
         with pytest.raises(VectorStoreOperationError, match="Lỗi tách từ trên sparse_query_text"):
             store.search_hybrid(
                 dense_query_vector=[1.0, 0.0, 0.0],

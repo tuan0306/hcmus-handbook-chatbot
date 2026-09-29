@@ -11,11 +11,11 @@ import numpy as np
 from qdrant_client import models
 
 from src.ingestion.zone_detector import ZoneType
-from src.retrieval.embeddings import (
+from src.embeddings.embeddings import (
     EmbeddingAdapter,
     EmbeddingBatchStats,
 )
-from src.retrieval.vector_store import (
+from src.database.qdrant.vector_store import (
     DEFAULT_ALIAS_NAME,
     SearchHit,
 )
@@ -341,7 +341,7 @@ def _optional_non_negative_int(
 
 
 def map_search_hit(hit: SearchHit, *, rank: int) -> RetrievedChunk:
-    """Map validated vector-store hit sang domain retrieval result."""
+    """Chuyển hit từ vector store đã được xác thực sang kết quả truy hồi miền."""
 
     if not isinstance(hit, SearchHit):
         raise DenseRetrievalValidationError(
@@ -482,7 +482,7 @@ class DenseRetriever:
         *,
         filters: Optional[RetrievalFilters] = None,
     ) -> DenseRetrievalResult:
-        """Chạy dense retrieval một query qua production alias đã cấu hình."""
+        """Chạy dense retrieval một query qua alias production đã cấu hình."""
         normalized_query = normalize_query(query)
         if filters is not None and not isinstance(filters, RetrievalFilters):
             raise DenseRetrievalValidationError("filters phải là RetrievalFilters hoặc None.")

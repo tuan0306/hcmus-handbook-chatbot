@@ -85,7 +85,7 @@ class Chunk:
             self.table_columns,
         ))
         if has_table_metadata and not self.is_table:
-            raise ValueError("Table metadata is only valid for a Table Chunk")
+            raise ValueError("Metadata của bảng chỉ hợp lệ với Table Chunk")
 
         if self.is_table_continuation and (
             not self.table_group_id

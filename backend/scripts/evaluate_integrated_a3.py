@@ -55,7 +55,7 @@ from evaluate_dense_retriever import (
     safe_url,
     validate_locked_dataset,
 )
-from src.retrieval.bm25 import Bm25Spec
+from src.retrieval.sparse.bm25 import Bm25Spec
 from src.retrieval.evaluation_schema import (
     load_gold_dataset,
     validate_gold_dataset_against_corpus,
@@ -65,15 +65,20 @@ from src.retrieval.config import (
     sha256_file,
     validate_corpus_against_manifest,
 )
-from src.retrieval.hybrid_retriever import HybridRetrievalResult, HybridRetrievalConfig
-from src.retrieval.dense_retriever import map_search_hit
-from src.retrieval.embeddings import EmbeddingBatchStats
-from src.retrieval.table_expander import (
+from src.retrieval.hybrid.hybrid_retriever import HybridRetrievalResult, HybridRetrievalConfig
+from src.retrieval.dense.dense_retriever import map_search_hit
+from src.embeddings.embeddings import EmbeddingBatchStats
+from src.retrieval.expansion.table_expander import (
     TableSiblingExpander,
     TableExpansionConfig,
     TableExpansionResult,
+    ExpansionSource,
 )
-from src.retrieval.vector_store import (
+from src.retrieval.reranking.cohere_reranker import (
+    CohereReranker,
+    CohereRerankerConfig,
+)
+from src.database.qdrant.vector_store import (
     CollectionContract,
     QdrantConnectionConfig,
     QdrantVectorStore,
@@ -93,7 +98,7 @@ DEFAULT_A0_REPORT = EVALUATION_DIR / "dense_retrieval_a0.json"
 DEFAULT_METRIC_TOLERANCE = 1e-12
 
 class IntegratedA3EvaluationError(RuntimeError):
-    """Base exception cho A3 evaluation."""
+    """Ngoại lệ cơ sở cho đánh giá A3."""
 
 class IntegratedA3ConfigurationError(IntegratedA3EvaluationError):
     """CLI config error."""
@@ -136,6 +141,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-siblings-per-group", type=int, default=exp_cfg.max_siblings_per_group)
     parser.add_argument("--max-total-candidates", type=int, default=exp_cfg.max_total_candidates)
     parser.add_argument(
+        "--ablation-variant",
+        choices=["p0", "p1", "p2", "p3"],
+        default="p0",
+        help="Chọn biến thể ablation cho Table Expansion (P0-P3)."
+    )
+    parser.add_argument(
+        "--cohere-rerank",
+        action="store_true",
+        help="Bật Cohere Rerank có chọn lọc; bỏ qua table-sp/table-mp để giữ kết quả P1/table expansion."
+    )
+    parser.add_argument(
+        "--cohere-rerank-all",
+        action="store_true",
+        help="Bật Cohere Rerank cho mọi query answerable, kể cả table; chỉ dùng cho ablation/đối chiếu."
+    )
+    parser.add_argument(
         "--verify-local-rrf-parity",
         action="store_true",
         help=(
@@ -148,6 +169,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--failures-output", type=Path, default=DEFAULT_FAILURES_OUTPUT)
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--smoke-test", action="store_true", help="Chạy một query đầu tiên để smoke test")
     parser.add_argument("--allow-gate-failure", action="store_true")
     return parser.parse_args()
 
@@ -162,6 +184,9 @@ def validate_args(args: argparse.Namespace) -> None:
             
     if args.dense_prefetch == 0 and args.sparse_prefetch == 0:
         raise IntegratedA3ConfigurationError("dense_prefetch và sparse_prefetch không thể đồng thời bằng 0.")
+        
+    if (args.cohere_rerank or args.cohere_rerank_all) and args.ablation_variant != "p1":
+        raise IntegratedA3ConfigurationError("Cohere rerank chỉ được chạy trên P1.")
 
     for k_val in ("candidate_k", "rrf_k"):
         val = getattr(args, k_val)
@@ -277,8 +302,16 @@ def hybrid_latency_breakdown(traces: Sequence[Mapping[str, Any]]) -> dict[str, A
         "dense_only_latency_ms", 
         "sparse_only_latency_ms", 
         "hybrid_retrieval_latency_ms", 
+        "dense_only_latency_ms", 
+        "sparse_only_latency_ms", 
+        "hybrid_retrieval_latency_ms",
         "expansion_latency_ms", 
-        "a3_total_latency_ms"
+        "p1_latency_ms",
+        "cohere_stage_latency_ms",
+        "p1_rr_total_latency_ms",
+        "cohere_api_latency_ms",
+        "rate_limit_wait_ms",
+        "retry_wait_ms",
     ):
         values = [float(trace[key]) for trace in traces if key in trace and trace[key] is not None]
         if values:
@@ -309,8 +342,8 @@ def evaluate_runtime_gate(
     sparse_prefetch: int,
     dense_metrics: Mapping[str, Any] | None,
     sparse_metrics: Mapping[str, Any] | None,
-    s2_metrics: Mapping[str, Any] | None,
-    a3_metrics: Mapping[str, Any] | None,
+    baseline_metrics: Mapping[str, Any] | None,
+    candidate_metrics: Mapping[str, Any] | None,
     a0_metrics: Mapping[str, Any],
     query_count: int,
 ) -> dict[str, Any]:
@@ -318,33 +351,33 @@ def evaluate_runtime_gate(
     if dense_prefetch == 0 or sparse_prefetch == 0:
         return {"passed": True, "checks": {"is_ablation": True}}
 
-    if not s2_metrics or not a3_metrics or not dense_metrics or not sparse_metrics:
-        raise IntegratedA3ArtifactError("Đánh giá A3 yêu cầu tất cả các metrics phải khả dụng.")
+    if not baseline_metrics or not candidate_metrics or not dense_metrics or not sparse_metrics:
+        raise IntegratedA3ArtifactError("Đánh giá yêu cầu tất cả các metrics phải khả dụng.")
 
-    s2_overall = s2_metrics.get("overall")
-    a3_overall = a3_metrics.get("overall")
+    baseline_overall = baseline_metrics.get("overall")
+    candidate_overall = candidate_metrics.get("overall")
     a0_overall = a0_metrics.get("overall")
     dense_overall = dense_metrics.get("overall")
     sparse_overall = sparse_metrics.get("overall")
 
-    if not isinstance(s2_overall, Mapping) or not isinstance(a3_overall, Mapping) or not isinstance(a0_overall, Mapping) or not isinstance(dense_overall, Mapping):
+    if not isinstance(baseline_overall, Mapping) or not isinstance(candidate_overall, Mapping) or not isinstance(a0_overall, Mapping) or not isinstance(dense_overall, Mapping):
         raise IntegratedA3ArtifactError("Thiếu overall metrics trong report.")
 
     if dense_overall.get("query_count") != query_count or sparse_overall.get("query_count") != query_count:
         raise IntegratedA3GateError("Dense/Sparse branch không đo đủ số lượng query.")
 
     checks = {
-        "a3_recall_at_10_not_below_s2": (
-            float(a3_overall["recall_at_10"]) + DEFAULT_METRIC_TOLERANCE >= float(s2_overall["recall_at_10"])
+        "candidate_recall_at_10_not_below_baseline": (
+            float(candidate_overall["recall_at_10"]) + DEFAULT_METRIC_TOLERANCE >= float(baseline_overall["recall_at_10"])
         ),
-        "a3_mrr_at_10_not_below_s2": (
-            float(a3_overall["mrr_at_10"]) + DEFAULT_METRIC_TOLERANCE >= float(s2_overall["mrr_at_10"])
+        "candidate_mrr_at_10_not_below_baseline": (
+            float(candidate_overall["mrr_at_10"]) + DEFAULT_METRIC_TOLERANCE >= float(baseline_overall["mrr_at_10"])
         ),
-        "a3_ndcg_at_10_not_below_s2": (
-            float(a3_overall["ndcg_at_10"]) + DEFAULT_METRIC_TOLERANCE >= float(s2_overall["ndcg_at_10"])
+        "candidate_ndcg_at_10_not_below_baseline": (
+            float(candidate_overall["ndcg_at_10"]) + DEFAULT_METRIC_TOLERANCE >= float(baseline_overall["ndcg_at_10"])
         ),
-        "table_group_hit_at_10_not_below_s2": (
-            float(a3_overall["table_group_hit_at_10"]) + DEFAULT_METRIC_TOLERANCE >= float(s2_overall["table_group_hit_at_10"])
+        "candidate_table_group_hit_at_10_not_below_baseline": (
+            float(candidate_overall["table_group_hit_at_10"]) + DEFAULT_METRIC_TOLERANCE >= float(baseline_overall["table_group_hit_at_10"])
         ),
         "dense_parity_with_a0": (
             abs(float(dense_overall["recall_at_10"]) - float(a0_overall["recall_at_10"])) <= DEFAULT_METRIC_TOLERANCE and
@@ -353,14 +386,14 @@ def evaluate_runtime_gate(
     }
 
     no_regression = True
-    for category, s2_cat in s2_metrics.get("by_category", {}).items():
-        a3_cat = a3_metrics.get("by_category", {}).get(category)
-        if not a3_cat:
-            raise IntegratedA3GateError(f"Category '{category}' có trong S2 nhưng thiếu trong a3_metrics.")
-        if float(a3_cat["recall_at_10"]) + DEFAULT_METRIC_TOLERANCE < float(s2_cat["recall_at_10"]):
+    for category, baseline_cat in baseline_metrics.get("by_category", {}).items():
+        candidate_cat = candidate_metrics.get("by_category", {}).get(category)
+        if not candidate_cat:
+            raise IntegratedA3GateError(f"Category '{category}' có trong baseline nhưng thiếu trong candidate_metrics.")
+        if float(candidate_cat["recall_at_10"]) + DEFAULT_METRIC_TOLERANCE < float(baseline_cat["recall_at_10"]):
             no_regression = False
             break
-    checks["no_category_regression_vs_s2"] = no_regression
+    checks["no_category_regression_vs_baseline"] = no_regression
 
     return {"passed": all(checks.values()), "checks": checks}
 
@@ -387,7 +420,7 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
 
     bm25_spec = None
     if getattr(args, "sparse_preprocessor", "none") == "vietnamese-segmented":
-        from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSegmentationSpec
+        from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSegmentationSpec
         bm25_spec = Bm25Spec.vietnamese_segmented(VietnameseSegmentationSpec())
     else:
         bm25_spec = Bm25Spec()
@@ -500,6 +533,31 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
                 )
         print("[Preflight] Qdrant Server có hỗ trợ Weighted RRF (Passed).")
 
+    expand_target_seeds = True
+    expand_non_target_seeds = True
+    promote_non_target_base_siblings = True
+    add_non_target_new_siblings = True
+    
+    if args.ablation_variant == "p1":
+        expand_non_target_seeds = False
+    elif args.ablation_variant == "p2":
+        promote_non_target_base_siblings = False
+    elif args.ablation_variant == "p3":
+        add_non_target_new_siblings = False
+
+    cohere_reranker = None
+    if args.cohere_rerank and args.cohere_rerank_all:
+        raise IntegratedA3ConfigurationError("--cohere-rerank và --cohere-rerank-all không thể dùng đồng thời.")
+
+    use_cohere = args.cohere_rerank or args.cohere_rerank_all
+    if use_cohere:
+        cohere_reranker = CohereReranker(
+            config=CohereRerankerConfig.from_environment(
+                api_key_env="COHERE_API_KEY",
+                top_n=None
+            )
+        )
+
     expander = TableSiblingExpander(
         vector_store=store,
         config=TableExpansionConfig(
@@ -508,6 +566,10 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
             max_total_candidates=args.max_total_candidates,
             collection_name=contract.collection_name,
             fail_open=True,
+            expand_target_seeds=expand_target_seeds,
+            expand_non_target_seeds=expand_non_target_seeds,
+            promote_non_target_base_siblings=promote_non_target_base_siblings,
+            add_non_target_new_siblings=add_non_target_new_siblings,
         ),
     )
 
@@ -517,13 +579,17 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
     evaluations_sparse: list[QueryEvaluation] = []
     evaluations_hybrid: list[QueryEvaluation] = []
     evaluations_expanded: list[QueryEvaluation] = []
+    evaluations_cohere: list[QueryEvaluation] = []
+    evaluations_selective_rr: list[QueryEvaluation] = []
     traces: list[dict[str, Any]] = []
     per_query: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
 
     a0_per_query = {row["query_id"]: row for row in a0_report.get("per_query", [])}
+    
+    queries_to_run = dataset.queries[:1] if args.smoke_test else dataset.queries
 
-    for index, query in enumerate(dataset.queries, start=1):
+    for index, query in enumerate(queries_to_run, start=1):
         dense_vector = query_id_to_vector[query.query_id]
         
         dense_hits: tuple[SearchHit, ...] = ()
@@ -609,7 +675,10 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
                 raw_candidate_count=len(hybrid_hits),
                 duplicate_count=0
             )
-            expanded_result = expander.expand(hybrid_result)
+            
+            # Pass target_group_ids for ablation
+            target_group_ids = {str(gid) for gid in query.relevant_table_group_ids}
+            expanded_result = expander.expand(hybrid_result, target_group_ids=target_group_ids)
             expanded_latency_ms = (perf_counter() - exp_started) * 1000.0
             
             expanded_ranked = to_ranked_hits([
@@ -626,6 +695,91 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
                 latency_ms=hybrid_latency_ms + expanded_latency_ms
             )
             evaluations_expanded.append(expanded_evaluation)
+            
+            cohere_evaluation = None
+            cohere_stage_latency_ms = None
+            cohere_ranked = None
+            cohere_ranking_trace = None
+            cohere_api_latency_ms = None
+            rate_limit_wait_ms = None
+            retry_wait_ms = None
+            retry_count = None
+            cohere_error_message = None
+            cohere_should_run = (
+                use_cohere
+                and expanded_result.candidates
+                and query.is_answerable
+                and (args.cohere_rerank_all or query.category not in ("table_one_page", "table_multi_page"))
+            )
+            if cohere_should_run:
+                rr_started = perf_counter()
+                docs = [c.chunk.content for c in expanded_result.candidates]
+                try:
+                    rerank_result = cohere_reranker.rerank(
+                        query=query.question,
+                        documents=docs,
+                    )
+                    cohere_api_latency_ms = rerank_result.cohere_api_latency_ms
+                    rate_limit_wait_ms = rerank_result.rate_limit_wait_ms
+                    retry_wait_ms = rerank_result.retry_wait_ms
+                    retry_count = rerank_result.retry_count
+                    
+                    reranked_hits = []
+                    cohere_ranking_trace = []
+                    for rerank_rank, item in enumerate(rerank_result.items, 1):
+                        orig_cand = expanded_result.candidates[item.index]
+                        reranked_hits.append(SearchHit(
+                            point_id=orig_cand.chunk.chunk_id,
+                            score=item.relevance_score,
+                            payload=orig_cand.chunk.payload,
+                        ))
+                        cohere_ranking_trace.append({
+                            "cohere_rank": rerank_rank,
+                            "chunk_id": orig_cand.chunk.chunk_id,
+                            "source_p1_rank": item.index + 1,
+                            "relevance_score": item.relevance_score
+                        })
+                    
+                    p1_ids = [c.chunk.chunk_id for c in expanded_result.candidates]
+                    co_out_ids = [h.point_id for h in reranked_hits]
+                    if set(p1_ids) != set(co_out_ids) or len(p1_ids) != len(co_out_ids):
+                        raise IntegratedA3EvaluationError(f"Candidate conservation failed for query {query.query_id}")
+                    if len(p1_ids) != len(set(p1_ids)):
+                        raise IntegratedA3EvaluationError(f"Duplicate P1 candidates detected for query {query.query_id}")
+                    if len(co_out_ids) != len(set(co_out_ids)):
+                        raise IntegratedA3EvaluationError(f"Duplicate Cohere output candidates detected for query {query.query_id}")
+
+                    cohere_ranked = to_ranked_hits(reranked_hits)
+                    cohere_stage_latency_ms = (perf_counter() - rr_started) * 1000.0
+                    cohere_evaluation = evaluate_query(
+                        query=query,
+                        hits=cohere_ranked,
+                        latency_ms=hybrid_latency_ms + expanded_latency_ms + cohere_stage_latency_ms
+                    )
+                except Exception as e:
+                    cohere_stage_latency_ms = (perf_counter() - rr_started) * 1000.0
+                    print(f"Cohere API Error: {e}", file=sys.stderr)
+                    if hasattr(e, "rate_limit_wait_ms"):
+                        rate_limit_wait_ms = getattr(e, "rate_limit_wait_ms", None)
+                        retry_wait_ms = getattr(e, "retry_wait_ms", None)
+                        retry_count = getattr(e, "retry_count", None)
+                    cohere_error_message = str(e)
+                    cohere_evaluation = None
+                
+                if cohere_evaluation is not None:
+                    evaluations_cohere.append(cohere_evaluation)
+            elif use_cohere:
+                # Cohere được bỏ qua cho table query ở chế độ selective hoặc khi P1 không có candidate.
+                cohere_stage_latency_ms = 0.0
+                cohere_evaluation = None
+                if (
+                    query.is_answerable
+                    and query.category in ("table_one_page", "table_multi_page")
+                    and not args.cohere_rerank_all
+                ):
+                    cohere_status = "skipped_table"
+
+                    
             expanded_trace = {
                 "base_candidate_count": expanded_result.base_candidate_count,
                 "expanded_candidate_count": expanded_result.expanded_candidate_count,
@@ -659,9 +813,24 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
         a0_acc_rank = a0_per_query.get(query.query_id, {}).get("acceptable_rank")
         s2_acc_rank = hybrid_evaluation.acceptable_rank if hybrid_evaluation else None
         a3_acc_rank = expanded_evaluation.acceptable_rank if expanded_evaluation else None
+        cohere_acc_rank = cohere_evaluation.acceptable_rank if cohere_evaluation else None
 
         status = "A3 unchanged"
-        if query.is_answerable and is_hybrid_run:
+        # Giữ trạng thái skip của table query xuyên suốt block đánh giá.
+        if (
+            use_cohere
+            and query.is_answerable
+            and query.category in ("table_one_page", "table_multi_page")
+            and not args.cohere_rerank_all
+        ):
+            cohere_status = "skipped_table"
+        else:
+            cohere_status = "unchanged"
+        
+        if not query.is_answerable:
+            status = "A3 not applicable - negative query"
+            cohere_status = "not_applicable"
+        elif is_hybrid_run:
             s2_miss = s2_acc_rank is None or s2_acc_rank > 10
             a3_miss = a3_acc_rank is None or a3_acc_rank > 10
             
@@ -676,18 +845,110 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
                      status = "A3 improved over S2"
                  else:
                      status = "S2 already hit"
-                
+                     
+            if use_cohere and query.is_answerable:
+                if cohere_status == "skipped_table":
+                    pass
+                elif not expanded_result.candidates:
+                    cohere_status = "not_applicable"
+                elif cohere_api_latency_ms is None:
+                    cohere_status = "error"
+                else:
+                    cohere_miss = cohere_acc_rank is None or cohere_acc_rank > 10
+                    if a3_miss and not cohere_miss:
+                        cohere_status = "rescue"
+                    elif not a3_miss and cohere_miss:
+                        cohere_status = "new_miss"
+                    elif not a3_miss and not cohere_miss:
+                        if cohere_acc_rank < a3_acc_rank:
+                            cohere_status = "improvement"
+                        elif cohere_acc_rank > a3_acc_rank:
+                            cohere_status = "regression"
+                        else:
+                            cohere_status = "unchanged"
+
+        # Xác định kết quả cuối của pipeline trước khi tạo trace/per_query.
+        # Selective mode: table dùng P1; non-table dùng Cohere khi gọi thành công.
+        final_rr_evaluation = None
+        if use_cohere:
+            if cohere_evaluation is not None:
+                final_rr_evaluation = cohere_evaluation
+            elif (
+                not args.cohere_rerank_all
+                and query.is_answerable
+                and query.category in ("table_one_page", "table_multi_page")
+            ):
+                final_rr_evaluation = expanded_evaluation
+
+        if final_rr_evaluation is not None and cohere_evaluation is None and query.is_answerable and query.category in ("table_one_page", "table_multi_page"):
+            evaluations_selective_rr.append(final_rr_evaluation)
+
+        final_rr_acc_rank = final_rr_evaluation.acceptable_rank if final_rr_evaluation else None
+
+        rank_delta = None
+        if use_cohere:
+            if a3_acc_rank is not None and final_rr_acc_rank is not None:
+                rank_delta = a3_acc_rank - final_rr_acc_rank
+        elif s2_acc_rank is not None and a3_acc_rank is not None:
+            rank_delta = s2_acc_rank - a3_acc_rank
+
+        target_seed_count = 0
+        non_target_seed_count = 0
+        base_sibling_promoted_count = 0
+        added_sibling_count = 0
+        non_target_expansion_count = 0
+        if expanded_result:
+            target_seed_count = sum(1 for sid in expanded_result.stats.seed_group_ids if sid in target_group_ids)
+            non_target_seed_count = len(expanded_result.stats.seed_group_ids) - target_seed_count
+            base_sibling_promoted_count = expanded_result.stats.promoted_base_sibling_count
+            added_sibling_count = expanded_result.stats.added_sibling_count
+            non_target_expansion_count = sum(
+                1 for c in expanded_result.candidates
+                if c.source != ExpansionSource.BASE and c.table_group_id not in target_group_ids
+            )
+
+        row_extra = {
+            "rank_delta": rank_delta,
+            "rescue": status == "A3 rescued from S2",
+            "regression": status == "A3 regressed from S2",
+            "unchanged": status in ("A3 unchanged", "S2 already hit"),
+            "cohere_status": cohere_status if use_cohere else None,
+            "target_seed_status": target_seed_count > 0,
+            "target_seed_count": target_seed_count,
+            "non_target_seed_count": non_target_seed_count,
+            "base_sibling_promoted_count": base_sibling_promoted_count,
+            "added_sibling_count": added_sibling_count,
+            "non_target_expansion_count": non_target_expansion_count,
+        }
+
         trace = {
             "dense_only_latency_ms": dense_latency_ms,
             "sparse_only_latency_ms": sparse_latency_ms,
             "hybrid_retrieval_latency_ms": hybrid_latency_ms,
             "expansion_latency_ms": expanded_latency_ms,
-            "a3_total_latency_ms": (hybrid_latency_ms + expanded_latency_ms) if hybrid_latency_ms is not None and expanded_latency_ms is not None else None,
+            "p1_latency_ms": (hybrid_latency_ms + expanded_latency_ms) if hybrid_latency_ms is not None and expanded_latency_ms is not None else None,
+            "cohere_stage_latency_ms": cohere_stage_latency_ms,
+            "p1_rr_total_latency_ms": (
+                hybrid_latency_ms + expanded_latency_ms + cohere_stage_latency_ms
+                if hybrid_latency_ms is not None and expanded_latency_ms is not None and cohere_stage_latency_ms is not None and use_cohere
+                else None
+            ),
+            "cohere_api_latency_ms": cohere_api_latency_ms,
+            "rate_limit_wait_ms": rate_limit_wait_ms,
+            "retry_wait_ms": retry_wait_ms,
             "branches": {
                 "dense": dense_trace,
                 "sparse": sparse_trace,
                 "server_rrf_final": server_rrf_final,
                 "expansion": expanded_trace,
+                "cohere_rerank": {
+                    "p1_candidate_count": len(expanded_result.candidates) if expanded_result else 0,
+                    "cohere_input_count": len(expanded_result.candidates) if expanded_result else 0,
+                    "cohere_output_count": len(cohere_ranked) if cohere_ranked else 0,
+                    "retry_count": retry_count,
+                    "ranking_trace": cohere_ranking_trace,
+                    "error_message": cohere_error_message,
+                } if use_cohere else None,
             },
             "ranks": {
                 "a0_primary_rank": a0_per_query.get(query.query_id, {}).get("primary_rank"),
@@ -699,27 +960,73 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
                 "a3_primary_rank": expanded_evaluation.primary_rank if expanded_evaluation else None,
                 "a3_acceptable_rank": a3_acc_rank,
                 "a3_table_group_rank": expanded_evaluation.table_group_rank if expanded_evaluation else None,
+                "p1_primary_rank": expanded_evaluation.primary_rank if expanded_evaluation else None,
+                "p1_acceptable_rank": a3_acc_rank,
+                "cohere_primary_rank": cohere_evaluation.primary_rank if cohere_evaluation and use_cohere else None,
+                "cohere_acceptable_rank": cohere_acc_rank if use_cohere else None,
+                "final_rr_acceptable_rank": final_rr_acc_rank,
             },
-            "status": status
+            "status": status,
         }
         traces.append(trace)
 
-        if expanded_evaluation:
+        # Tạo per-query row sau khi trace và row_extra đã hoàn tất.
+        if use_cohere:
+            if final_rr_evaluation is not None:
+                row = query_evaluation_to_dict(final_rr_evaluation)
+            else:
+                row = {
+                    "query_id": query.query_id,
+                    "category": query.category,
+                    "is_answerable": query.is_answerable,
+                    "retrieved_ids": [],
+                    "retrieved_scores": [],
+                    "primary_rank": None,
+                    "acceptable_rank": None,
+                    "table_group_rank": None,
+                    "reciprocal_rank": 0.0,
+                    "ndcg_at_10": 0.0,
+                    "latency_ms": None,
+                }
+            row["p1"] = query_evaluation_to_dict(expanded_evaluation) if expanded_evaluation else None
+            row["p1_rr"] = query_evaluation_to_dict(final_rr_evaluation) if final_rr_evaluation else None
+            row["s2"] = query_evaluation_to_dict(hybrid_evaluation) if hybrid_evaluation else None
+            row["trace"] = trace
+            row.update(row_extra)
+            per_query.append(row)
+        elif expanded_evaluation:
             row = query_evaluation_to_dict(expanded_evaluation)
             row["s2"] = query_evaluation_to_dict(hybrid_evaluation) if hybrid_evaluation else None
             row["trace"] = trace
+            row.update(row_extra)
             per_query.append(row)
         elif hybrid_evaluation:
             row = query_evaluation_to_dict(hybrid_evaluation)
             row["trace"] = trace
+            row.update(row_extra)
             per_query.append(row)
 
-        missed = query.is_answerable and is_hybrid_run and (a3_acc_rank is None or a3_acc_rank > 10)
-        regressed = query.is_answerable and is_hybrid_run and status == "A3 regressed from S2"
+        if use_cohere and a3_acc_rank is not None and final_rr_acc_rank is not None:
+            row_extra["rank_delta"] = a3_acc_rank - final_rr_acc_rank
+        if use_cohere:
+            missed = query.is_answerable and is_hybrid_run and (final_rr_acc_rank is None or final_rr_acc_rank > 10)
+            regressed = query.is_answerable and is_hybrid_run and cohere_status in ("regression", "new_miss")
+        else:
+            missed = query.is_answerable and is_hybrid_run and (a3_acc_rank is None or a3_acc_rank > 10)
+            regressed = query.is_answerable and is_hybrid_run and status == "A3 regressed from S2"
 
-        if missed or regressed:
+        if (
+            missed
+            or regressed
+            or (
+                use_cohere
+                and query.is_answerable
+                and cohere_status in ("error", "not_applicable")
+            )
+        ):
             failure = {
                 "query_id": query.query_id,
+                "query_type": query.category,
                 "question": query.question,
                 "category": query.category,
                 "is_answerable": query.is_answerable,
@@ -729,21 +1036,44 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
                 "a0_acceptable_rank": a0_acc_rank,
                 "s2_acceptable_rank": s2_acc_rank,
                 "a3_acceptable_rank": a3_acc_rank,
+                "cohere_acceptable_rank": cohere_acc_rank if use_cohere else None,
                 "s2_retrieved_ids": [hit.point_id for hit in hybrid_hits] if hybrid_hits else [],
                 "a3_retrieved_ids": [hit.chunk_id for hit in expanded_ranked] if expanded_ranked else [],
                 "expansion_stats": expanded_trace if expanded_result else {},
-                "status": status,
-                "rescued_by": status,
+                "p1_status": status,
+                "cohere_status": cohere_status if args.cohere_rerank else None,
+                "p1_candidate_count": len(expanded_result.candidates) if expanded_result else 0,
+                "cohere_input_count": len(expanded_result.candidates) if expanded_result else 0,
+                "cohere_output_count": len(cohere_ranked) if cohere_ranked else 0,
+                "cohere_stage_latency_ms": cohere_stage_latency_ms,
+                "cohere_api_latency_ms": cohere_api_latency_ms,
+                "rate_limit_wait_ms": rate_limit_wait_ms,
+                "retry_wait_ms": retry_wait_ms,
+                "retry_count": retry_count,
+                "error_message": cohere_error_message,
+                "error": cohere_error_message,
+                "p1_rank": a3_acc_rank,
+                "cohere_rank": cohere_acc_rank if use_cohere else None,
+                "final_rr_rank": final_rr_acc_rank,
+                "p1_rr_rank": cohere_acc_rank if args.cohere_rerank else None,
+                "rank_delta": rank_delta,
+                "status": cohere_status if use_cohere else status,
+                "rescued_by": cohere_status if use_cohere else status,
             }
                 
             failures.append(failure)
 
         # Diagnostic log
-        log_parts = [f"[{index:02d}/{len(dataset.queries)}] {query.query_id}:"]
+        log_parts = [f"[{index:02d}/{len(queries_to_run)}] {query.query_id}:"]
         if is_hybrid_run:
-            log_parts.append(f"s2_rank={s2_acc_rank}")
-            log_parts.append(f"a3_rank={a3_acc_rank}")
-            log_parts.append(f"status={status}")
+            if use_cohere:
+                log_parts.append(f"p1_rank={a3_acc_rank}")
+                log_parts.append(f"cohere_rank={cohere_acc_rank}")
+                log_parts.append(f"cohere_status={cohere_status}")
+            else:
+                log_parts.append(f"s2_rank={s2_acc_rank}")
+                log_parts.append(f"a3_rank={a3_acc_rank}")
+                log_parts.append(f"status={status}")
         else:
             if args.dense_prefetch > 0:
                 log_parts.append(f"dense_rank={evaluations_dense[-1].acceptable_rank}")
@@ -752,6 +1082,11 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
         if dense_latency_ms is not None: latencies.append(f"D:{dense_latency_ms:.0f}ms")
         if hybrid_latency_ms is not None: latencies.append(f"H:{hybrid_latency_ms:.0f}ms")
         if expanded_latency_ms is not None: latencies.append(f"E:{expanded_latency_ms:.0f}ms")
+        if args.cohere_rerank:
+            # C = cohere_stage_latency_ms (toàn bộ stage bao gồm chờ, không phải raw API latency)
+            if cohere_stage_latency_ms is not None: latencies.append(f"C:{cohere_stage_latency_ms:.0f}ms")
+            if rate_limit_wait_ms is not None: latencies.append(f"RL:{rate_limit_wait_ms:.0f}ms")
+            if retry_count is not None: latencies.append(f"R:{retry_count}")
         log_parts.append(" | ".join(latencies))
         
         print(" ".join(log_parts))
@@ -760,24 +1095,114 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
     sparse_metrics = grouped_metrics(evaluations_sparse) if evaluations_sparse else None
     hybrid_metrics = grouped_metrics(evaluations_hybrid) if evaluations_hybrid else None
     expanded_metrics = grouped_metrics(evaluations_expanded) if evaluations_expanded else None
+    cohere_metrics = grouped_metrics(evaluations_cohere) if evaluations_cohere else None
+    selective_rr_metrics = grouped_metrics(evaluations_selective_rr) if evaluations_selective_rr else None
+
+    metrics_p1_answerable = None
+    metrics_p1_rr_answerable = None
+    metric_population_query_ids = []
+    expected_answerable_query_count = sum(1 for q in dataset.queries if q.is_answerable)
+    cohere_error_query_ids: list[str] = []
+    cohere_not_applicable_query_ids: list[str] = []
+    cohere_error_count = 0
+    cohere_not_applicable_count = 0
+    cohere_complete = False
+
+    if use_cohere:
+        evals_p1_ans = [e for e in evaluations_expanded if e.is_answerable]
+        evals_final_rr_ans = [e for e in evaluations_cohere if e.is_answerable]
+        if not args.cohere_rerank_all:
+            evals_final_rr_ans += [e for e in evaluations_selective_rr if e.is_answerable and e.query_id not in {x.query_id for x in evals_final_rr_ans}]
+        evals_cohere_ans = [e for e in evaluations_cohere if e.is_answerable]
+        
+        p1_ids = {e.query_id for e in evals_p1_ans}
+        final_rr_ids = {e.query_id for e in evals_final_rr_ans}
+        cohere_ids = {e.query_id for e in evals_cohere_ans}
+        
+        common_ids = p1_ids & final_rr_ids
+        metric_population_query_ids = sorted(list(common_ids))
+        
+        evals_p1_ans = [e for e in evals_p1_ans if e.query_id in common_ids]
+        evals_final_rr_ans = [e for e in evals_final_rr_ans if e.query_id in common_ids]
+        evals_cohere_ans = [e for e in evals_cohere_ans if e.query_id in common_ids]
+        
+        metrics_p1_answerable = grouped_metrics(evals_p1_ans) if evals_p1_ans else None
+        metrics_p1_rr_answerable = grouped_metrics(evals_final_rr_ans) if evals_final_rr_ans else None
+
+        per_query_by_id = {str(row["query_id"]): row for row in per_query}
+        cohere_error_query_ids = sorted(
+            query_id
+            for query_id, row in per_query_by_id.items()
+            if row.get("cohere_status") == "error"
+        )
+        cohere_not_applicable_query_ids = sorted(
+            query_id
+            for query_id, row in per_query_by_id.items()
+            if row.get("cohere_status") == "not_applicable"
+            and any(q.query_id == query_id and q.is_answerable for q in dataset.queries)
+        )
+        cohere_error_count = len(cohere_error_query_ids)
+        cohere_not_applicable_count = len(cohere_not_applicable_query_ids)
+        expected_cohere_query_count = expected_answerable_query_count if args.cohere_rerank_all else sum(1 for q in dataset.queries if q.is_answerable and q.category not in ("table_one_page", "table_multi_page"))
+        cohere_complete = (
+            len(metric_population_query_ids) == expected_answerable_query_count
+            and len(cohere_ids) == expected_cohere_query_count
+            and cohere_error_count == 0
+            and (cohere_not_applicable_count == 0 if args.cohere_rerank_all else True)
+        )
 
     # 4. Gate evaluation và report
-    gate = evaluate_runtime_gate(
-        dense_prefetch=args.dense_prefetch,
-        sparse_prefetch=args.sparse_prefetch,
-        dense_metrics=dense_metrics,
-        sparse_metrics=sparse_metrics,
-        s2_metrics=hybrid_metrics,
-        a3_metrics=expanded_metrics,
-        a0_metrics=a0_metrics,
-        query_count=len(dataset.queries)
-    )
+    if not args.smoke_test:
+        gate = evaluate_runtime_gate(
+            dense_prefetch=args.dense_prefetch,
+            sparse_prefetch=args.sparse_prefetch,
+            dense_metrics=dense_metrics,
+            sparse_metrics=sparse_metrics,
+            # Khi benchmark Cohere, so sánh P1 và P1-RR trên cùng
+            # answerable metric population; không dùng grouped_metrics đầy đủ
+            # vì population đầy đủ có thể chứa negative ở baseline nhưng không
+            # thuộc metric population của rerank.
+            baseline_metrics=metrics_p1_answerable if use_cohere else hybrid_metrics,
+            candidate_metrics=metrics_p1_rr_answerable if use_cohere else expanded_metrics,
+            a0_metrics=a0_metrics,
+            query_count=len(dataset.queries)
+        )
+        if use_cohere:
+            if len(per_query) != len(dataset.queries):
+                gate["passed"] = False
+                gate["checks"]["cohere_query_count"] = False
+            if not cohere_complete:
+                gate["passed"] = False
+                gate["checks"]["cohere_complete"] = False
+            if len(metric_population_query_ids) != expected_answerable_query_count:
+                gate["passed"] = False
+                gate["checks"]["cohere_metric_population"] = False
+            if cohere_error_count > 0:
+                gate["passed"] = False
+                gate["checks"]["cohere_no_error"] = False
+            if cohere_not_applicable_count > 0 and args.cohere_rerank_all:
+                gate["passed"] = False
+                gate["checks"]["cohere_no_not_applicable_answerable"] = False
+    else:
+        gate = {"passed": True, "checks": {"smoke_test": True}}
     
     report = {
         "report_name": REPORT_NAME,
         "schema_version": REPORT_SCHEMA_VERSION,
         "status": "passed" if gate["passed"] else "failed",
+        "run_mode": "smoke" if args.smoke_test else "full",
+        "expected_query_count": len(dataset.queries),
+        "run_query_count": len(queries_to_run),
+        "actual_query_count": len(per_query),
         "created_at": utc_now(),
+        "ablation_variant": args.ablation_variant,
+        "table_expansion_policy": {
+            "variant": args.ablation_variant,
+            "expand_target_seeds": expand_target_seeds,
+            "expand_non_target_seeds": expand_non_target_seeds,
+            "promote_non_target_base_siblings": promote_non_target_base_siblings,
+            "add_non_target_new_siblings": add_non_target_new_siblings,
+        },
         "configuration": {
             "dense_prefetch": args.dense_prefetch,
             "sparse_prefetch": args.sparse_prefetch,
@@ -789,6 +1214,16 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
             "collection_name": contract.collection_name,
             "cloud_inference": args.cloud_inference,
             "qdrant_url": safe_url(args.qdrant_url),
+            "cohere_rerank": {
+                "enabled": use_cohere,
+                "mode": "all" if args.cohere_rerank_all else ("selective_non_table" if args.cohere_rerank else None),
+                "skipped_categories": ["table_one_page", "table_multi_page"] if args.cohere_rerank and not args.cohere_rerank_all else [],
+                "model": cohere_reranker.config.model if use_cohere else None,
+                "top_n": cohere_reranker.config.top_n if use_cohere else None,
+                "requests_per_minute": cohere_reranker.config.requests_per_minute if use_cohere else None,
+                "max_retries": cohere_reranker.config.max_retries if use_cohere else None,
+                "rate_limit_buffer_seconds": cohere_reranker.config.rate_limit_buffer_seconds if use_cohere else None
+            } if use_cohere else None,
         },
         "corpus": {
             "chunk_count": manifest.chunk_count,
@@ -821,8 +1256,29 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
         },
         "dense_only": dense_metrics["overall"] if dense_metrics else None,
         "sparse_only": sparse_metrics["overall"] if sparse_metrics else None,
-        "s2_metrics": hybrid_metrics,
-        "a3_metrics": expanded_metrics,
+        "metrics_s2": hybrid_metrics,
+        "metrics_p1": expanded_metrics,
+        "metrics_p1_rr": metrics_p1_rr_answerable,
+        "metrics_cohere_actual": cohere_metrics,
+        "metrics_p1_answerable": metrics_p1_answerable,
+        "metrics_p1_rr_answerable": metrics_p1_rr_answerable,
+        "metrics_p1_rr_complete": cohere_complete,
+        "metric_population_query_ids": metric_population_query_ids,
+        "cohere_evaluation": {
+            "population": "answerable",
+            "expected_answerable_query_count": expected_answerable_query_count,
+            "run_query_count": len(queries_to_run),
+            "metric_query_count": len(metric_population_query_ids),
+            "successful_query_count": len(cohere_ids),
+            "final_metric_query_count": len(metric_population_query_ids),
+            "expected_cohere_query_count": expected_cohere_query_count,
+            "mode": "all" if args.cohere_rerank_all else "selective_non_table",
+            "error_query_count": cohere_error_count,
+            "error_query_ids": cohere_error_query_ids,
+            "not_applicable_query_count": cohere_not_applicable_count,
+            "not_applicable_query_ids": cohere_not_applicable_query_ids,
+            "complete": cohere_complete,
+        } if args.cohere_rerank else None,
         "latency_breakdown": hybrid_latency_breakdown(traces),
         "gate": gate,
         "failures": {
@@ -844,12 +1300,28 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
     print(f"\nIntegrated A3 evaluation hoàn tất")
     if expanded_metrics:
         overall = expanded_metrics["overall"]
+        print(f"\nP1 Metrics:")
         print(f"Recall@5     : {overall['recall_at_5']:.4f}")
         print(f"Recall@10    : {overall['recall_at_10']:.4f}")
         print(f"MRR@10       : {overall['mrr_at_10']:.4f}")
         print(f"nDCG@10      : {overall['ndcg_at_10']:.4f}")
         print(f"Table hit@10 : {overall['table_group_hit_at_10']:.4f}")
-    print(f"Runtime gate : {'PASS' if gate['passed'] else 'FAIL'}")
+        
+    if args.cohere_rerank and metrics_p1_rr_answerable:
+        # P1-RR là kết quả cuối của selective pipeline: query table dùng P1,
+        # còn query non-table dùng Cohere khi rerank thành công.
+        # Vì vậy phải tính từ metrics_p1_rr_answerable, không phải cohere_metrics.
+        rr_overall = metrics_p1_rr_answerable["overall"]
+        if not cohere_complete:
+            print("\nP1-RR Metrics: PARTIAL — KHÔNG DÙNG KẾT LUẬN")
+        else:
+            print("\nP1-RR Metrics:")
+        print(f"Recall@5     : {rr_overall['recall_at_5']:.4f}")
+        print(f"Recall@10    : {rr_overall['recall_at_10']:.4f}")
+        print(f"MRR@10       : {rr_overall['mrr_at_10']:.4f}")
+        print(f"nDCG@10      : {rr_overall['ndcg_at_10']:.4f}")
+        print(f"Table hit@10 : {rr_overall['table_group_hit_at_10']:.4f}")
+    print(f"\nRuntime gate : {'PASS' if gate['passed'] else 'FAIL'}")
     print(f"Report       : {args.output.resolve()}")
     print(f"Failures     : {args.failures_output.resolve()}")
 

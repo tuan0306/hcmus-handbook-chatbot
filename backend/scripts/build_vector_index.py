@@ -38,9 +38,9 @@ from src.retrieval.config import (
     validate_corpus_against_manifest,
     validate_sha256_hex,
 )
-from src.retrieval.embeddings import EmbeddingModelSpec
+from src.embeddings.embeddings import EmbeddingModelSpec
 from src.retrieval.evaluation_schema import load_corpus_records
-from src.retrieval.vector_store import (
+from src.database.qdrant.vector_store import (
     CollectionContract,
     QdrantConnectionConfig,
     QdrantVectorStore,
@@ -69,7 +69,7 @@ FloatMatrix = NDArray[np.float32]
 
 
 class VectorIndexBuildError(RuntimeError):
-    """Base error của vector-index build pipeline."""
+    """Base error của pipeline xây dựng chỉ mục vector."""
 
 
 class ConfigurationError(VectorIndexBuildError):
@@ -377,7 +377,7 @@ def is_transient(error: BaseException) -> bool:
 
 
 def upsert_with_retry(store: QdrantVectorStore, points: Sequence[VectorPoint], args: argparse.Namespace) -> tuple[int, int]:
-    """Upsert một batch và retry hữu hạn chỉ với transient error."""
+    """Upsert một batch và retry hữu hạn chỉ với lỗi tạm thời."""
 
     retries = 0
     rng = random.Random(42)
@@ -394,7 +394,7 @@ def upsert_with_retry(store: QdrantVectorStore, points: Sequence[VectorPoint], a
 
 
 def upload(store: QdrantVectorStore, chunks: Sequence[Chunk], vectors: FloatMatrix, args: argparse.Namespace, label: str) -> dict[str, Any]:
-    """Build và upsert toàn bộ points theo batch, giữ đúng row order."""
+    """Build và upsert toàn bộ points theo batch, giữ đúng thứ tự dòng."""
 
     started = perf_counter()
     uploaded = retries = 0
@@ -518,11 +518,11 @@ def preflight(args: argparse.Namespace) -> tuple[IngestionManifest, ArtifactMeta
     if spec.fingerprint != metadata.embedding_fingerprint:
         raise ArtifactError("EmbeddingModelSpec fingerprint không khớp metadata.")
         
-    from src.retrieval.bm25 import Bm25Spec
+    from src.retrieval.sparse.bm25 import Bm25Spec
     bm25_spec = None
     if getattr(args, "mode", "dense") == "hybrid":
         if getattr(args, "sparse_preprocessor", "none") == "vietnamese-segmented":
-            from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSegmentationSpec
+            from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSegmentationSpec
             bm25_spec = Bm25Spec.vietnamese_segmented(VietnameseSegmentationSpec())
         else:
             bm25_spec = Bm25Spec()

@@ -1,4 +1,4 @@
-"""Promote Qdrant production alias sau khi build và dense parity đã PASS."""
+"""Promote Qdrant alias production sau khi build và dense parity đã PASS."""
 
 from __future__ import annotations
 
@@ -28,9 +28,9 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from src.retrieval.config import load_ingestion_manifest, sha256_file
-from src.retrieval.embeddings import build_vietnamese_embedding_v2_spec
+from src.embeddings.embeddings import build_vietnamese_embedding_v2_spec
 from src.retrieval.evaluation_schema import load_corpus_records
-from src.retrieval.vector_store import (
+from src.database.qdrant.vector_store import (
     DEFAULT_ALIAS_NAME,
     CollectionContract,
     QdrantConnectionConfig,

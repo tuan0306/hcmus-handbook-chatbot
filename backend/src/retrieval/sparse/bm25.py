@@ -8,7 +8,7 @@ from typing import Any, Mapping, Optional
 
 from qdrant_client import models
 
-from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSegmentationSpec
+from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSegmentationSpec
 
 
 DEFAULT_BM25_MODEL_NAME = "qdrant/bm25"

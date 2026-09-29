@@ -9,7 +9,7 @@ import pytest
 from qdrant_client import models
 
 from src.ingestion.zone_detector import ZoneType
-from src.retrieval.dense_retriever import (
+from src.retrieval.dense.dense_retriever import (
     DenseRetrievalConfig,
     DenseRetrievalError,
     DenseRetrievalValidationError,
@@ -17,12 +17,12 @@ from src.retrieval.dense_retriever import (
     RetrievalFilters,
     RetrievedChunk,
 )
-from src.retrieval.embeddings import (
+from src.embeddings.embeddings import (
     EmbeddingBatch,
     EmbeddingBatchStats,
     EmbeddingModelSpec,
 )
-from src.retrieval.vector_store import (
+from src.database.qdrant.vector_store import (
     DEFAULT_ALIAS_NAME,
     PointValidationError,
     SearchHit,

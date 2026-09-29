@@ -44,7 +44,7 @@ from qdrant_client import QdrantClient, models
 
 from src.ingestion.schema import Chunk
 from src.ingestion.zone_detector import ZoneType
-from src.retrieval.vector_store import (
+from src.database.qdrant.vector_store import (
     CollectionContract,
     CollectionContractError,
     CollectionVerificationError,

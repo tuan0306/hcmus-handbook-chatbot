@@ -52,11 +52,11 @@ from src.retrieval.config import (
     sha256_file,
     validate_corpus_against_manifest,
 )
-from src.retrieval.dense_retriever import (
+from src.retrieval.dense.dense_retriever import (
     DenseRetrievalConfig,
     DenseRetriever,
 )
-from src.retrieval.embeddings import (
+from src.embeddings.embeddings import (
     SentenceTransformerEmbeddingAdapter,
 )
 from src.retrieval.evaluation_schema import (
@@ -65,7 +65,7 @@ from src.retrieval.evaluation_schema import (
     load_gold_dataset,
     validate_gold_dataset_against_corpus,
 )
-from src.retrieval.vector_store import (
+from src.database.qdrant.vector_store import (
     CollectionContract,
     DEFAULT_ALIAS_NAME,
     QdrantConnectionConfig,
@@ -96,7 +96,7 @@ DEFAULT_METRIC_TOLERANCE = 1e-12
 
 
 class DenseRuntimeEvaluationError(RuntimeError):
-    """Base exception của dense runtime evaluation."""
+    """Base exception của đánh giá runtime dense."""
 
 
 class DenseRuntimeConfigurationError(DenseRuntimeEvaluationError):
@@ -432,7 +432,7 @@ def failure_record(
 
 
 def run(args: argparse.Namespace) -> dict[str, Any] | None:
-    """Validate artifacts, chạy 60 queries và ghi A0 report atomically."""
+    """Validate artifacts, chạy 60 queries và ghi A0 report một cách nguyên tử."""
     manifest = load_ingestion_manifest(args.manifest)
     validate_corpus_against_manifest(
         manifest=manifest,

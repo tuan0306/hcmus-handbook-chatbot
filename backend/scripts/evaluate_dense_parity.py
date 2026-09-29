@@ -36,7 +36,7 @@ from src.retrieval.config import (
     sha256_file,
     validate_corpus_against_manifest,
 )
-from src.retrieval.embeddings import (
+from src.embeddings.embeddings import (
     EmbeddingModelSpec,
     build_vietnamese_embedding_v2_spec,
 )
@@ -47,7 +47,7 @@ from src.retrieval.evaluation_schema import (
     load_gold_dataset,
     validate_gold_dataset_against_corpus,
 )
-from src.retrieval.vector_store import (
+from src.database.qdrant.vector_store import (
     CollectionContract,
     QdrantConnectionConfig,
     QdrantVectorStore,
@@ -103,7 +103,7 @@ DEFAULT_FAILURES_OUTPUT = EVALUATION_DIR / "dense_parity_failures.jsonl"
 FloatMatrix = NDArray[np.float32]
 
 class DenseParityError(RuntimeError):
-    """Base exception của dense-parity pipeline."""
+    """Base exception của pipeline kiểm tra dense parity."""
 
 class DenseParityConfigurationError(DenseParityError):
     """Báo cấu hình hoặc CLI argument không hợp lệ."""

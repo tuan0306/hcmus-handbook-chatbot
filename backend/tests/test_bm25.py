@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 from qdrant_client import models
 
-from src.retrieval.bm25 import (
+from src.retrieval.sparse.bm25 import (
     DEFAULT_BM25_MODEL_NAME,
     DEFAULT_BM25_VECTOR_NAME,
     Bm25Spec,
@@ -24,8 +24,8 @@ def _config_payload(spec: Bm25Spec) -> dict[str, object]:
 
 class TestVietnameseSegmentation:
     def test_factory_creates_correct_spec(self) -> None:
-        from src.retrieval.bm25 import Bm25Spec
-        from src.retrieval.vietnamese_sparse_preprocessor import VietnameseSegmentationSpec
+        from src.retrieval.sparse.bm25 import Bm25Spec
+        from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSegmentationSpec
         
         spec = Bm25Spec.vietnamese_segmented()
         assert spec.vector_name == "bm25_vi_seg"

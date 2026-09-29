@@ -8,14 +8,14 @@ from typing import Any, Mapping
 import pytest
 from qdrant_client import models
 
-from src.retrieval.dense_retriever import DenseRetrievalValidationError, RetrievalFilters
-from src.retrieval.sparse_retriever import (
+from src.retrieval.dense.dense_retriever import DenseRetrievalValidationError, RetrievalFilters
+from src.retrieval.sparse.sparse_retriever import (
     SparseRetriever,
     SparseRetrievalConfig,
     SparseRetrievalError,
     SparseRetrievalValidationError,
 )
-from src.retrieval.vector_store import SearchHit
+from src.database.qdrant.vector_store import SearchHit
 from src.ingestion.zone_detector import ZoneType
 
 
