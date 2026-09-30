@@ -75,6 +75,7 @@ data/evaluation/dense*
 data/evaluation/table*
 data/evaluation/hybrid*
 data/evaluation/integrated*
+data/evaluation/cohere*
 !data/raw/STSV2025_ONLINE.pdf
 
 # 5. Testing & RAG Evaluation (Ragas / Pytest)

@@ -51,6 +51,35 @@ class TableDetectionConfig:
 
 
 class TableDetector:
+    # Các từ quá phổ biến trong câu hỏi học vụ, không đủ mạnh để chứng minh
+    # rằng câu hỏi thực sự đang hỏi dữ liệu dạng bảng.
+    _GENERIC_TABLE_TOKENS = frozenset(
+        {
+            "sinh",
+            "viên",
+            "trường",
+            "học",
+            "họcphần",
+            "kỳ",
+            "ngành",
+            "chương",
+            "trình",
+            "điểm",
+            "loại",
+            "mức",
+            "kết",
+            "quả",
+            "bao",
+            "nhiêu",
+            "nào",
+            "gì",
+            "này",
+            "được",
+            "cần",
+            "phải",
+        }
+    )
+
     def __init__(self, config: Optional[TableDetectionConfig] = None):
         """Khởi tạo TableDetector với cấu hình cho trước."""
         self.config = config or TableDetectionConfig()
@@ -130,6 +159,16 @@ class TableDetector:
         # Ưu tiên mức độ tập trung theo nhóm (group concentration) khi có dữ liệu metadata của nhóm.
         # Nếu tất cả các candidate bảng đều không thuộc nhóm nào, ta sử dụng tổng trọng số rank của tất cả các ứng viên bảng.
         base_evidence = top_group_mass if groups else table_rank_mass
+
+        # Rank cao chỉ cho biết bảng được truy xuất tốt, chưa đủ để kết luận
+        # câu hỏi có ý định hỏi dữ liệu dạng bảng. Khi thiếu lexical evidence,
+        # giảm ảnh hưởng của một bảng đơn lẻ hoặc một nhóm bảng tập trung mạnh.
+        if not lexical_evidence:
+            if best_table_rank == 1 and top_group_count <= 1:
+                base_evidence = min(base_evidence, 0.45)
+            elif top_group_count > 1:
+                base_evidence *= 0.60
+
         confidence = base_evidence
         if lexical_evidence:
             confidence += self.config.lexical_boost
@@ -195,18 +234,36 @@ class TableDetector:
         )
 
     def _has_lexical_evidence(self, query: str, chunks: Sequence[RetrievedChunk]) -> bool:
-        """Kiểm tra sự trùng khớp từ vựng giữa truy vấn và tiêu đề hoặc tên cột của các bảng."""
+        """Kiểm tra lexical overlap có ý nghĩa giữa truy vấn và metadata của bảng.
+
+        Chỉ các token mang thông tin mới được dùng làm bằng chứng. Một token
+        quá phổ biến như "điểm", "sinh viên" hoặc "trường" không đủ mạnh để
+        cộng điểm cho một bảng chỉ vì truy vấn và metadata cùng nói về học vụ.
+        """
         query_tokens = self._normalize_text(query)
         if not query_tokens:
             return False
+
+        meaningful_query_tokens = query_tokens - self._GENERIC_TABLE_TOKENS
+        if not meaningful_query_tokens:
+            return False
+
         for chunk in chunks:
             table_tokens = set()
             if chunk.table_title:
                 table_tokens.update(self._normalize_text(chunk.table_title))
             for column in chunk.table_columns or ():
                 table_tokens.update(self._normalize_text(column))
-            if query_tokens.intersection(table_tokens):
+
+            overlap = meaningful_query_tokens.intersection(table_tokens)
+            if len(overlap) >= 2:
                 return True
+
+            # Một token chuyên biệt (ví dụ IELTS, VSTEP) vẫn có thể là bằng chứng
+            # mạnh dù chỉ xuất hiện một lần.
+            if any(len(token) >= 5 for token in overlap):
+                return True
+
         return False
 
     def _build_reason(

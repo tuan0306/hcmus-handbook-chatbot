@@ -1,41 +1,3 @@
-"""
-Benchmark các dense embedding candidate trên immutable retrieval gold set.
-
-Pipeline:
-1. Xác minh PDF, processed_chunks.jsonl và validation report theo manifest.
-2. Xác minh retrieval gold set đã approved và khớp corpus.
-3. Resolve Hugging Face revision thành immutable commit SHA.
-4. Chạy từng candidate trong process riêng để cô lập RAM.
-5. Embed toàn bộ chunk.content và gold queries.
-6. Exact cosine retrieval, không dùng Qdrant.
-7. Tính Recall@K, MRR@10, nDCG@10 và table-group recall.
-8. Đo model load time, encoding latency, truncation và peak RSS.
-9. Ghi embedding_benchmark.json và embedding_failures.jsonl.
-
-Chạy từ backend:
-
-    ..\\venv\\Scripts\\python.exe scripts\\benchmark_embeddings.py
-
-Chạy một candidate:
-
-    ..\\venv\\Scripts\\python.exe scripts\\benchmark_embeddings.py \
-        --candidate vietnamese-v2
-
-Chạy CPU với batch nhỏ:
-
-    ..\\venv\\Scripts\\python.exe scripts\\benchmark_embeddings.py \
-        --device cpu \
-        --document-batch-size 4 \
-        --query-batch-size 16
-
-Script không:
-- ghi vào Qdrant;
-- thay đổi corpus/gold set;
-- tải model vào web backend;
-- gọi Cohere;
-- chạy reranker.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -59,9 +21,6 @@ from time import perf_counter
 import traceback
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
-
-# Cho phép chạy trực tiếp:
-# python scripts/benchmark_embeddings.py
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = BACKEND_ROOT.parent
 

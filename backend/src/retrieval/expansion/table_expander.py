@@ -245,7 +245,9 @@ class TableSiblingExpander:
         *,
         limit: int,
     ) -> tuple[RetrievedChunk, ...]:
-        """Chọn earliest base table seed cho từng group trong quota."""
+        """[EXPERIMENT-ONLY / FALLBACK] Chọn earliest base table seed cho từng group.
+        Trong production path, seed phải được cung cấp tường minh từ TableSeedSelector.
+        """
         
         seeds: list[RetrievedChunk] = []
         seen_groups: set[str] = set()
@@ -258,6 +260,50 @@ class TableSiblingExpander:
             if len(seeds) >= limit:
                 break
         return tuple(seeds)
+
+    def _validate_production_seeds(
+        self,
+        seeds: Sequence[RetrievedChunk],
+        retrieval_result: BaseRetrievalResult,
+    ) -> tuple[RetrievedChunk, ...]:
+        """Kiểm tra seed Phase 4 trước khi thực hiện sibling lookup."""
+        if len(seeds) > self._config.max_seed_groups:
+            raise TableExpansionValidationError(
+                "production_seeds vượt max_seed_groups của expansion."
+            )
+
+        base_by_id = {hit.chunk_id: hit for hit in retrieval_result.hits}
+        seen_chunk_ids: set[str] = set()
+        seen_group_ids: set[str] = set()
+        validated: list[RetrievedChunk] = []
+
+        for seed in seeds:
+            if seed.chunk_id in seen_chunk_ids:
+                raise TableExpansionValidationError(
+                    f"production_seeds chứa duplicate chunk_id: {seed.chunk_id!r}."
+                )
+            seen_chunk_ids.add(seed.chunk_id)
+
+            if seed.chunk_id not in base_by_id:
+                raise TableExpansionValidationError(
+                    "production seed phải thuộc base retrieval candidates."
+                )
+            if not (seed.is_table or seed.is_table_continuation):
+                raise TableExpansionValidationError(
+                    "production seed phải là table hoặc table continuation."
+                )
+            if seed.table_group_id is None:
+                raise TableExpansionValidationError(
+                    "production seed phải có table_group_id."
+                )
+            if seed.table_group_id in seen_group_ids:
+                raise TableExpansionValidationError(
+                    f"production_seeds chứa nhiều seed cho cùng group: {seed.table_group_id!r}."
+                )
+            seen_group_ids.add(seed.table_group_id)
+            validated.append(seed)
+
+        return tuple(validated)
 
     @staticmethod
     def _map_and_validate_siblings(
@@ -296,8 +342,15 @@ class TableSiblingExpander:
         retrieval_result: BaseRetrievalResult,
         *,
         target_group_ids: Optional[set[str]] = None,
+        production_seeds: Optional[Sequence[RetrievedChunk]] = None,
     ) -> TableExpansionResult:
-        """Expand table siblings có giới hạn và bảo toàn provenance."""
+        """Expand table siblings có giới hạn và bảo toàn provenance.
+        
+        Args:
+            target_group_ids: [EXPERIMENT-ONLY] Không dùng trong production (có thể chứa gold leak).
+            production_seeds: Seed đã qua bộ lọc của Phase 4 (TableSeedSelector). Nếu không cấp,
+                              sẽ dùng thuật toán heuristic fallback _seed_groups.
+        """
         if not isinstance(getattr(retrieval_result, "hits", None), Sequence):
             raise TableExpansionValidationError(
                 "retrieval_result phải tuân thủ BaseRetrievalResult protocol."
@@ -309,10 +362,18 @@ class TableSiblingExpander:
             )
 
         started = perf_counter()
-        seeds = self._seed_groups(
-            retrieval_result,
-            limit=self._config.max_seed_groups,
-        )
+        
+        if production_seeds is not None:
+            seeds = self._validate_production_seeds(
+                tuple(production_seeds),
+                retrieval_result,
+            )
+        else:
+            seeds = self._seed_groups(
+                retrieval_result,
+                limit=self._config.max_seed_groups,
+            )
+            
         base_by_id = {hit.chunk_id: hit for hit in retrieval_result.hits}
 
         selected_by_seed: dict[str, list[_SelectedSibling]] = {}
