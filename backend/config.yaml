@@ -1,4 +1,7 @@
 retrieval:
+  # Số chunk tối đa Retrieval trả cho Context Assembly / LLM.
+  final_top_k: 5
+
   hybrid:
     dense_prefetch: 30
     sparse_prefetch: 20

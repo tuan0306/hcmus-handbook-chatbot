@@ -84,12 +84,17 @@ class RetrievalPipeline:
         selector: TableSeedSelector,
         expander: TableSiblingExpander,
         reranker: CohereReranker,
+        final_top_k: int = 5,
     ) -> None:
+        if final_top_k <= 0:
+            raise ValueError("final_top_k phải lớn hơn 0")
+
         self.hybrid_retriever = hybrid_retriever
         self.detector = detector
         self.selector = selector
         self.expander = expander
         self.reranker = reranker
+        self.final_top_k = final_top_k
 
     @classmethod
     def from_config(
@@ -115,6 +120,7 @@ class RetrievalPipeline:
             detector_cfg = TableDetectionConfig(**retrieval["table_detection"])
             selector_cfg = TableSeedSelectionConfig(**retrieval["table_seed_selection"])
             expansion_cfg = TableExpansionConfig(**retrieval["table_expansion"])
+            final_top_k = int(retrieval.get("final_top_k", 5))
             cohere_values = dict(retrieval["cohere_rerank"])
             api_key_env = cohere_values.pop("api_key_env", "COHERE_API_KEY")
             cohere_cfg = CohereRerankerConfig.from_environment(
@@ -137,6 +143,7 @@ class RetrievalPipeline:
                 config=expansion_cfg,
             ),
             reranker=CohereReranker(config=cohere_cfg),
+            final_top_k=final_top_k,
         )
 
     def retrieve(
@@ -282,6 +289,9 @@ class RetrievalPipeline:
             total_ms=total_ms,
         )
         
+        # Retrieval contract: mọi branch đều chỉ trả tối đa final_top_k candidates.
+        final_chunks = list(final_chunks)[:self.final_top_k]
+
         pipeline_hits = []
         for i, chunk in enumerate(final_chunks, 1):
             source = "hybrid"
