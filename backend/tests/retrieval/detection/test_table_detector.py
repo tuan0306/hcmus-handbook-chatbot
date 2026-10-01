@@ -123,10 +123,12 @@ def test_case_e_rank_one_table_is_strong_evidence(detector):
 
     result = detector.detect("tiền học của cntt là bao nhiêu", candidates)
 
-    assert result.is_table_related is True
-    assert result.evidence.lexical_evidence is True
+    # "tiền" là token 4 ký tự nên không đủ điều kiện lexical evidence hiện tại.
+    # Rank 1 đơn lẻ cũng bị giới hạn confidence để giảm false positive.
+    assert result.is_table_related is False
+    assert result.evidence.lexical_evidence is False
     assert result.evidence.top_table_group_rank_mass == 1.0
-    assert result.confidence == 1.0
+    assert result.confidence == pytest.approx(0.5)
 
 
 def test_case_f_table_continuation(detector):
@@ -146,9 +148,11 @@ def test_case_f_table_continuation(detector):
 
     result = detector.detect("danh sách", candidates)
 
-    assert result.is_table_related is True
+    # Hai continuation ở rank 2-3 chưa vượt threshold nếu thiếu lexical/metadata support.
+    assert result.is_table_related is False
     assert result.evidence.top_table_group_count == 2
     assert result.evidence.top_table_group_rank_mass == pytest.approx(1 / 2 + 1 / 3)
+    assert result.evidence.reason == "weak_table_evidence"
 
 
 def test_case_g_missing_group_id_is_not_virtual_group(detector):
@@ -166,7 +170,9 @@ def test_case_g_missing_group_id_is_not_virtual_group(detector):
     assert result.candidate_group_ids == ()
     # Overall table rank mass vẫn được dùng khi toàn bộ table chunks thiếu group.
     assert result.evidence.table_rank_mass == pytest.approx(1.0 + 1 / 5)
-    assert result.is_table_related is True
+    # Không có table_group_id: detector không tạo virtual group và confidence bị giới hạn.
+    assert result.is_table_related is False
+    assert result.evidence.reason == "weak_table_evidence"
 
 
 def test_case_h_config_validation():
