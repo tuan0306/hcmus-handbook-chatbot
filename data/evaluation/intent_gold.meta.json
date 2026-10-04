@@ -1,0 +1,7 @@
+{
+  "name": "intent_gold",
+  "description": "Evaluation dataset for Intent Router V1",
+  "version": "1.0",
+  "size": 12,
+  "classes": ["HANDBOOK_RELATED", "GENERAL", "AMBIGUOUS"]
+}

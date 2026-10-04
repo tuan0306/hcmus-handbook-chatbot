@@ -1,5 +1,5 @@
-# Runtime dependencies for ingestion, validation, and Qdrant access.
-# Keep local embedding/benchmark packages out of the production image.
+# Runtime dependencies for ingestion, validation, Qdrant access, and LLM routing.
+# Local embedding/benchmark-only packages stay outside the production image.
 
 numpy==2.5.1
 pydantic==2.13.4
@@ -7,3 +7,4 @@ PyMuPDF==1.28.2
 python-dotenv==1.2.2
 pyvi==0.1.1
 qdrant-client==1.19.0
+langchain-groq>=0.3.8,<2.0.0

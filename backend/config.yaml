@@ -38,3 +38,18 @@ retrieval:
     max_retries: 3
     rate_limit_buffer_seconds: 1.0
     api_key_env: "COHERE_API_KEY"
+
+llm:
+  provider: "groq"
+  model: "openai/gpt-oss-20b"
+  temperature: 0.0
+  timeout_seconds: 10.0
+  max_retries: 2
+  structured_output_method: "json_schema"
+  structured_output_strict: true
+
+intent_routing:
+  enabled: true
+  max_query_chars: 4000
+  confidence_threshold: 0.8
+  ambiguous_policy: "conservative_retrieval"
