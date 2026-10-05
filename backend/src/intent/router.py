@@ -1,7 +1,7 @@
 import time
 
 from src.llm.client import GroqClient
-
+from langchain_core.messages import HumanMessage,SystemMessage
 from .config import IntentConfig
 from .prompts import INTENT_ROUTER_SYSTEM_PROMPT
 from .schemas import IntentOutputSchema, IntentRoutingResult, IntentType
@@ -58,8 +58,8 @@ class IntentRouter:
         start_time = time.perf_counter()
         try:
             parsed = self._structured_llm.invoke([
-                ("system", INTENT_ROUTER_SYSTEM_PROMPT),
-                ("human", query),
+                SystemMessage(content=INTENT_ROUTER_SYSTEM_PROMPT),
+                HumanMessage(content=query),
             ])
             latency_ms = (time.perf_counter() - start_time) * 1000.0
 
