@@ -1,7 +1,19 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class SiblingExpansionConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    trigger_phrases: list[str] = Field(min_length=1)
+
 
 class ContextAssemblyConfig(BaseModel):
-    max_context_tokens: int = 3000       # Giới hạn token tối đa cho context
-    chars_per_token: float = 3.5         # Heuristic ước tính: 1 token ≈ 3.5 ký tự tiếng Việt
-    chunk_separator: str = "\n\n---\n\n" # Separator giữa các chunk
-    include_chunk_id: bool = False        # Có in chunk_id vào context không
+    model_config = ConfigDict(extra="forbid")
+
+    max_context_tokens: int = Field(gt=0)
+    chars_per_token: float = Field(gt=0.0)
+    chunk_separator: str = Field(min_length=1)
+    include_chunk_id: bool
+    sibling_expansion: SiblingExpansionConfig
+

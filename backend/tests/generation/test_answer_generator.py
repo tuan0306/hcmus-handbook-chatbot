@@ -34,7 +34,12 @@ def setup_generator(response_text="Mock response"):
     mock_client.model = "test-model"
     mock_client.llm = llm
     
-    config = AnswerGeneratorConfig()
+    config = AnswerGeneratorConfig(
+        enabled=True,
+        clarification_template="Bạn có thể nói rõ hơn không?",
+        fallback_answer="Xin lỗi, hiện không thể xử lý.",
+        no_info_answer="Không tìm thấy thông tin.",
+    )
     return AnswerGenerator(llm_client=mock_client, config=config), llm
 
 def test_generate_rag_success():

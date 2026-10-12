@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 import fitz
 
-backend_dir = Path(__file__).resolve().parents[3]
+backend_dir = Path(__file__).resolve().parents[2]
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 

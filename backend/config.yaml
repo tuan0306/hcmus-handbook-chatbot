@@ -48,8 +48,33 @@ llm:
   structured_output_method: "json_schema"
   structured_output_strict: true
 
-intent_routing:
+query_understanding:
   enabled: true
   max_query_chars: 4000
-  confidence_threshold: 0.8
-  ambiguous_policy: "conservative_retrieval"
+  history_max_messages: 6
+  history_max_chars: 3000
+  confidence_threshold: 0.70
+  fallback_policy: "safe_original_query"
+  ambiguous_policy: "clarification"
+
+context_assembly:
+  max_context_tokens: 2500
+  chars_per_token: 3.5
+  chunk_separator: "\n\n---\n\n"
+  include_chunk_id: false
+  sibling_expansion:
+    enabled: true
+    trigger_phrases:
+      - "có đủ các điều kiện sau"
+      - "các điều kiện sau"
+      - "các trường hợp sau"
+      - "bao gồm các nội dung sau"
+      - "đáp ứng các điều kiện sau"
+      - "theo các quy định sau"
+
+generation:
+  enabled: true
+  clarification_template: "Bạn có thể nói rõ hơn câu hỏi không? Tôi chưa xác định được bạn đang hỏi về Sổ tay Sinh viên HCMUS hay về chủ đề khác."
+  fallback_answer: "Xin lỗi, hiện tôi không thể xử lý yêu cầu của bạn. Vui lòng thử lại sau."
+  no_info_answer: "Tôi không tìm thấy thông tin này trong Sổ tay Sinh viên HCMUS. Bạn có thể liên hệ phòng Đào tạo để được hỗ trợ."
+

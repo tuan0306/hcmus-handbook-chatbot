@@ -211,13 +211,9 @@ class RetrievalPipeline:
             if fallback_info.fallback:
                 pass
             elif not selector_result or not selector_result.selected_seeds:
-                # Không có seed: không thể expansion, nên fallback sang Cohere.
+                # Không có seed chỉ có nghĩa là chọn nhánh Cohere bình thường,
+                # không phải lỗi/fallback của pipeline.
                 route = RouteType.COHERE_RERANK
-                fallback_info = PipelineFallback(
-                    fallback=True,
-                    failed_component=None,
-                    fallback_reason="NO_SEED",
-                )
                 t0 = perf_counter()
                 try:
                     documents = [chunk.content for chunk in hybrid_chunks]

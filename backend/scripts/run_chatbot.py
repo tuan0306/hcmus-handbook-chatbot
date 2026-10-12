@@ -10,10 +10,12 @@ if str(repo_root / "backend") not in sys.path:
 
 from src.llm.client import GroqClient
 from src.llm.config import LLMConfig
-from src.intent.config import IntentConfig
-from src.intent.router import IntentRouter
+from src.query_understanding.config import QueryUnderstandingConfig
+from src.query_understanding.processor import QueryUnderstandingProcessor
+from src.conversation.in_memory_repository import InMemoryConversationRepository
 from src.context.config import ContextAssemblyConfig
 from src.context.assembler import ContextAssembler
+from src.context.hierarchy_index import ClauseHierarchyIndex
 from src.generation.config import AnswerGeneratorConfig
 from src.generation.generator import AnswerGenerator
 from src.application.chat_pipeline import ChatPipeline
@@ -30,11 +32,7 @@ from src.retrieval.sparse.bm25 import Bm25Spec
 from src.retrieval.sparse.vietnamese_preprocessor import VietnameseSegmentationSpec
 import os
 
-SCRIPTS_ROOT = Path(__file__).resolve().parent
-if str(SCRIPTS_ROOT) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_ROOT))
-
-from evaluate_dense_parity import locked_embedding_spec
+from src.embeddings.locked_spec import locked_embedding_spec
 
 load_dotenv()
 
@@ -43,22 +41,35 @@ def main():
     with config_path.open("r", encoding="utf-8") as f:
         app_config = yaml.safe_load(f) or {}
 
+    # Kiểm tra sự hiện diện của các section cấu hình bắt buộc
+    required_sections = ["llm", "query_understanding", "context_assembly", "generation", "retrieval"]
+    for section in required_sections:
+        if section not in app_config or not isinstance(app_config[section], dict):
+            raise KeyError(f"Thiếu section cấu hình bắt buộc trong config.yaml: '{section}'")
+
     print("Đang khởi tạo ChatPipeline...")
     
     # 1. LLM Client
-    llm_config = LLMConfig.from_config(app_config.get("llm", {}))
+    llm_config = LLMConfig.from_config(app_config["llm"])
     llm_client = GroqClient(config=llm_config)
 
-    # 2. Intent Router
-    intent_config = IntentConfig(**app_config.get("intent_routing", {}))
-    intent_router = IntentRouter(llm_client=llm_client, config=intent_config)
+    # 2. Query Understanding & Conversation Memory
+    qu_config = QueryUnderstandingConfig(**app_config["query_understanding"])
+    qu_processor = QueryUnderstandingProcessor(config=qu_config, llm_client=llm_client)
+    conv_repo = InMemoryConversationRepository()
 
-    # 3. Context Assembler
-    context_config = ContextAssemblyConfig() 
-    context_assembler = ContextAssembler(config=context_config)
+    # 3. Context Assembler & Clause Hierarchy Index
+    context_config = ContextAssemblyConfig(**app_config["context_assembly"])
+    chunks_path = repo_root / "data" / "processed" / "processed_chunks.jsonl"
+    hierarchy_index = None
+    if chunks_path.is_file():
+        hierarchy_index = ClauseHierarchyIndex.from_processed_chunks(chunks_path)
+    context_assembler = ContextAssembler(
+        config=context_config, hierarchy_index=hierarchy_index
+    )
 
     # 4. Answer Generator
-    generator_config = AnswerGeneratorConfig()
+    generator_config = AnswerGeneratorConfig(**app_config["generation"])
     answer_generator = AnswerGenerator(llm_client=llm_client, config=generator_config)
 
     # 5. Retrieval Pipeline (Real)
@@ -90,11 +101,15 @@ def main():
 
     # 6. Ghép nối ChatPipeline
     pipeline = ChatPipeline(
-        intent_router=intent_router,
+        query_understanding_processor=qu_processor,
+        conversation_repository=conv_repo,
         retrieval_pipeline=retrieval_pipeline,
         context_assembler=context_assembler,
-        answer_generator=answer_generator
+        answer_generator=answer_generator,
     )
+
+    owner_id = "local_user"
+    conversation_id = conv_repo.create_conversation(owner_id=owner_id)
 
     print("\nKhởi tạo thành công! Hãy chat với bot (Nhập 'quit' hoặc 'exit' để thoát).")
     print("-" * 60)
@@ -109,13 +124,24 @@ def main():
 
             print("Bot đang suy nghĩ...\n")
             
-            result = pipeline.handle_query(query)
+            result = pipeline.handle_query(
+                query=query,
+                conversation_id=conversation_id,
+                owner_id=owner_id,
+            )
             
-            print(f"🤖 Bot ({result.intent.intent} | {result.total_latency_ms:.0f}ms):")
+            print(f"🤖 Bot ({result.query_understanding.intent} | {result.total_latency_ms:.0f}ms):")
+            if result.query_understanding.rewritten_query != result.original_query:
+                print(f"[Query viết lại]: {result.query_understanding.rewritten_query}")
             print(result.answer)
             
             if result.context and result.context.chunk_count > 0:
-                print(f"\n[DEBUG] Đã dùng {result.context.chunk_count} đoạn trích xuất (Chunks: {result.context.chunk_ids})")
+                expanded_info = (
+                    f" (Bổ sung {len(result.context.expanded_chunk_ids)} chunk cùng khoản)"
+                    if result.context.expanded_chunk_ids
+                    else ""
+                )
+                print(f"\n[DEBUG] Đã dùng {result.context.chunk_count} đoạn trích xuất{expanded_info} (Chunks: {result.context.chunk_ids})")
 
         except KeyboardInterrupt:
             break

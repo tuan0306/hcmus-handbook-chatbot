@@ -213,14 +213,13 @@ def test_9_idempotent_runs(selector):
 
 
 def test_10_no_gold_schema_import():
-    """10. Production selector không import gold/evaluator schema."""
+    """Production selector không kéo evaluator schema vào process sạch."""
+    import subprocess
     import sys
-    
-    assert "src.retrieval.evaluation_schema" not in sys.modules, "Should not import evaluator schema in production"
-    
-    # Also verify that the selector module itself doesn't have it
+
+    backend_root = Path(__file__).resolve().parents[3]
     selector_path = (
-        Path(__file__).resolve().parents[3]
+        backend_root
         / "src"
         / "retrieval"
         / "selection"
@@ -229,3 +228,21 @@ def test_10_no_gold_schema_import():
     content = selector_path.read_text(encoding="utf-8")
     assert "evaluation_schema" not in content
     assert "gold" not in content.lower()
+
+    # Process riêng giúp test không phụ thuộc thứ tự các test khác.
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "import src.retrieval.selection.table_seed_selector; "
+                "assert 'src.retrieval.evaluation_schema' not in sys.modules"
+            ),
+        ],
+        cwd=backend_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

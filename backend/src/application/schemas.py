@@ -1,15 +1,16 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from src.intent.schemas import IntentRoutingResult
+from src.query_understanding.schemas import QueryUnderstandingResult
 from src.retrieval.pipeline.retrieval_pipeline import RetrievalResult
 from src.context.schemas import AssembledContext
 from src.generation.schemas import GenerationResult
 
 @dataclass(frozen=True)
 class ApplicationResult:
-    query: str
-    intent: IntentRoutingResult
+    conversation_id: str
+    original_query: str
+    query_understanding: QueryUnderstandingResult
     retrieval: Optional[RetrievalResult]
     context: Optional[AssembledContext]
     generation: GenerationResult
