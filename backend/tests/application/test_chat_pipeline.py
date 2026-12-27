@@ -12,6 +12,7 @@ from src.generation.schemas import GenerationResult
 
 
 def test_chat_pipeline_handbook():
+    """Kiểm tra luồng xử lý câu hỏi liên quan đến Sổ tay Sinh viên (RAG branch)."""
     mock_qu = MagicMock()
     mock_qu.config.history_max_messages = 5
     mock_qu.process.return_value = QueryUnderstandingResult(
@@ -80,6 +81,7 @@ def test_chat_pipeline_handbook():
 
 
 def test_chat_pipeline_general():
+    """Kiểm tra luồng xử lý câu hỏi tổng quát không cần tra cứu sổ tay (Direct LLM branch)."""
     mock_qu = MagicMock()
     mock_qu.config.history_max_messages = 5
     mock_qu.process.return_value = QueryUnderstandingResult(
@@ -133,6 +135,7 @@ def test_chat_pipeline_general():
 
 
 def test_chat_pipeline_ambiguous():
+    """Kiểm tra luồng xử lý câu hỏi mơ hồ (Clarification branch)."""
     mock_qu = MagicMock()
     mock_qu.config.history_max_messages = 5
     mock_qu.process.return_value = QueryUnderstandingResult(
@@ -183,6 +186,31 @@ def test_chat_pipeline_ambiguous():
     mock_assembler.assemble.assert_not_called()
     mock_generator.clarify.assert_called_once()
     mock_repo.append_message.assert_any_call("conv-1", "assistant", "Bạn có thể nói rõ hơn được không?", "user-1")
+
+
+def test_chat_pipeline_unauthorized_conversation():
+    """Kiểm tra từ chối ngay lập tức khi cuộc hội thoại không tồn tại hoặc không thuộc về người dùng."""
+    mock_qu = MagicMock()
+    mock_repo = MagicMock()
+    # Repository trả về None nếu cuộc hội thoại không tồn tại
+    mock_repo.get_recent_messages.return_value = None
+
+    mock_retrieval = MagicMock()
+    mock_assembler = MagicMock()
+    mock_generator = MagicMock()
+
+    pipeline = ChatPipeline(
+        query_understanding_processor=mock_qu,
+        conversation_repository=mock_repo,
+        retrieval_pipeline=mock_retrieval,
+        context_assembler=mock_assembler,
+        answer_generator=mock_generator,
+    )
+
+    with pytest.raises(ValueError, match="không tồn tại hoặc không có quyền truy cập"):
+        pipeline.handle_query("Test query", conversation_id="conv-missing", owner_id="user-1")
+
+    mock_repo.append_message.assert_not_called()
 
 
 if __name__ == "__main__":

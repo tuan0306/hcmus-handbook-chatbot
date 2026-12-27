@@ -12,7 +12,8 @@ from src.llm.client import GroqClient
 from src.llm.config import LLMConfig
 from src.query_understanding.config import QueryUnderstandingConfig
 from src.query_understanding.processor import QueryUnderstandingProcessor
-from src.conversation.in_memory_repository import InMemoryConversationRepository
+from src.conversation.config import ConversationConfig
+from src.conversation.factory import create_repositories
 from src.context.config import ContextAssemblyConfig
 from src.context.assembler import ContextAssembler
 from src.context.hierarchy_index import ClauseHierarchyIndex
@@ -42,7 +43,7 @@ def main():
         app_config = yaml.safe_load(f) or {}
 
     # Kiểm tra sự hiện diện của các section cấu hình bắt buộc
-    required_sections = ["llm", "query_understanding", "context_assembly", "generation", "retrieval"]
+    required_sections = ["llm", "query_understanding", "context_assembly", "generation", "retrieval", "conversation"]
     for section in required_sections:
         if section not in app_config or not isinstance(app_config[section], dict):
             raise KeyError(f"Thiếu section cấu hình bắt buộc trong config.yaml: '{section}'")
@@ -56,7 +57,8 @@ def main():
     # 2. Query Understanding & Conversation Memory
     qu_config = QueryUnderstandingConfig(**app_config["query_understanding"])
     qu_processor = QueryUnderstandingProcessor(config=qu_config, llm_client=llm_client)
-    conv_repo = InMemoryConversationRepository()
+    conv_config = ConversationConfig(**app_config["conversation"])
+    _, conv_repo = create_repositories(conv_config)
 
     # 3. Context Assembler & Clause Hierarchy Index
     context_config = ContextAssemblyConfig(**app_config["context_assembly"])

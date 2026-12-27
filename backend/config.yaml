@@ -78,3 +78,20 @@ generation:
   fallback_answer: "Xin lỗi, hiện tôi không thể xử lý yêu cầu của bạn. Vui lòng thử lại sau."
   no_info_answer: "Tôi không tìm thấy thông tin này trong Sổ tay Sinh viên HCMUS. Bạn có thể liên hệ phòng Đào tạo để được hỗ trợ."
 
+conversation:
+  storage_backend: "in_memory"
+  retention_days: 30
+  cleanup_batch_size: 200
+  history_max_messages: 6
+  history_max_chars: 3000
+  cookie_name: "hcmus_session"
+  cookie_secure: false
+  cookie_httponly: true
+  cookie_samesite: "lax"
+  cookie_path: "/"
+  firestore_project_id: null
+  firestore_database_id: "(default)"
+  firestore_credentials_path: null
+  firestore_emulator_host: null
+
+
