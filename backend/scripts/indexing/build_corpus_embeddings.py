@@ -23,7 +23,7 @@ for output_stream in (sys.stdout, sys.stderr):
         output_stream.reconfigure(encoding="utf-8")
 
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_ROOT.parent
 
 if str(BACKEND_ROOT) not in sys.path:

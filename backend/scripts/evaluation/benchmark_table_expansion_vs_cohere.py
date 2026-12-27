@@ -12,7 +12,7 @@ from typing import Any, Sequence
 
 from dotenv import load_dotenv
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_ROOT.parent
 for root in (BACKEND_ROOT, Path(__file__).resolve().parent):
     if str(root) not in sys.path:

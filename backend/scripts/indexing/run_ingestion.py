@@ -7,7 +7,7 @@ import sys
 from typing import Iterable, Optional
 
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_DIR.parent
 
 if str(BACKEND_DIR) not in sys.path:

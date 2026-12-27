@@ -9,7 +9,7 @@ from .routers import chat, conversations, health
 
 
 def create_app(pipeline: ChatPipeline, session_service: SessionService) -> FastAPI:
-    """Ghép API từ các dependency đã khởi tạo sẵn (xem scripts/run_api.py)."""
+    """Ghép API từ các dependency đã khởi tạo sẵn (xem main.py)."""
     app = FastAPI(title="HCMUS Handbook Chatbot")
     app.state.pipeline = pipeline
     app.state.session_service = session_service

@@ -84,8 +84,8 @@ human review and the Codex-assisted source audit for Batches B–D. Version
 
 ```powershell
 cd backend
-python scripts/review_retrieval_gold.py --validate
-python scripts/review_retrieval_gold.py --coverage
+python scripts/evaluation/review_retrieval_gold.py --validate
+python scripts/evaluation/review_retrieval_gold.py --coverage
 python -m pytest tests/test_retrieval_gold_schema.py -q `
   --basetemp=tests/.pytest_tmp_gold_final
 ```
@@ -93,7 +93,7 @@ python -m pytest tests/test_retrieval_gold_schema.py -q `
 For a detailed record review:
 
 ```powershell
-python scripts/review_retrieval_gold.py --query-id table-mp-001 `
+python scripts/evaluation/review_retrieval_gold.py --query-id table-mp-001 `
   --max-content-chars 0
 ```
 

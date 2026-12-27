@@ -1,4 +1,4 @@
-"""Gọi model embedding chạy trên Modal (xem scripts/modal_embedding.py)."""
+"""Gọi model embedding chạy trên Modal (xem deploy/modal_embedding.py)."""
 
 from typing import Any, Optional, Sequence
 

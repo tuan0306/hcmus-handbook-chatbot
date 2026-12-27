@@ -4,7 +4,7 @@
 # Test suite.
 pytest==9.1.1
 
-# Deploy scripts/modal_embedding.py.
+# Deploy deploy/modal_embedding.py.
 modal==1.7.1
 
 # Offline embedding export and benchmark scripts.

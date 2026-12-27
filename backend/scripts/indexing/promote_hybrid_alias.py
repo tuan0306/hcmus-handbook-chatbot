@@ -15,7 +15,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from qdrant_client import QdrantClient, models
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_ROOT.parent
 load_dotenv(BACKEND_ROOT / ".env", override=False)
 

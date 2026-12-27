@@ -17,7 +17,7 @@ for stream in (sys.stdout, sys.stderr):
     if hasattr(stream, "reconfigure"):
         stream.reconfigure(encoding="utf-8")
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_ROOT.parent
 SCRIPTS_ROOT = Path(__file__).resolve().parent
 
@@ -766,7 +766,8 @@ def run(args: argparse.Namespace) -> dict[str, Any] | None:
     print(f"Report       : {args.output.resolve()}")
     print(f"Failures     : {args.failures_output.resolve()}")
 
-    if not gate["passed"]:`r`n        failed_checks = [name for name, passed in gate["checks"].items() if not passed]
+    if not gate["passed"]:
+        failed_checks = [name for name, passed in gate["checks"].items() if not passed]
         raise HybridGateError(f"P4.1/A2 runtime gate không đạt: {failed_checks}.")
     return report
 

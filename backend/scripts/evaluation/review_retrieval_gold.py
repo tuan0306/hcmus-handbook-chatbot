@@ -11,7 +11,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_DIR.parent
 
 if str(BACKEND_DIR) not in sys.path:

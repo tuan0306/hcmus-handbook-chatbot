@@ -1,7 +1,7 @@
 """Dịch vụ embedding câu hỏi trên Modal.
 
 Chạy từ backend/:
-    ..\\venv\\Scripts\\modal.exe deploy scripts\\modal_embedding.py
+    ..\\venv\\Scripts\\modal.exe deploy deploy\\modal_embedding.py
 """
 
 import sys

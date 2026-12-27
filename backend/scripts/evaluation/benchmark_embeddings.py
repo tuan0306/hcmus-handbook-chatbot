@@ -21,7 +21,7 @@ from time import perf_counter
 import traceback
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_ROOT.parent
 
 if str(BACKEND_ROOT) not in sys.path:

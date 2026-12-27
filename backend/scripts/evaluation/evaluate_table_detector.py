@@ -10,7 +10,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_ROOT.parent
 EVALUATION_DIR = PROJECT_ROOT / "data" / "evaluation"
 

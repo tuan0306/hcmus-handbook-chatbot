@@ -1,18 +1,15 @@
-import sys
+"""Khởi động API server. Chạy từ backend/: ..\\venv\\Scripts\\python.exe main.py"""
+
 from pathlib import Path
 
 import uvicorn
 from dotenv import load_dotenv
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-
 from src.api import create_app
 from src.application.bootstrap import build_chat_pipeline, load_app_config
 from src.conversation import ConversationConfig, SessionService, create_repositories
 
-load_dotenv(BACKEND_ROOT / ".env")
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 
 def main():
