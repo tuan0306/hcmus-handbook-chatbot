@@ -36,7 +36,7 @@ def test_firestore_conversation_create_and_get():
         "status": "active",
         "expires_at": now + timedelta(days=30),
     }
-    mock_txn.get.return_value = sess_snap
+    mock_txn.get.side_effect = lambda *_: iter([sess_snap])
 
     repo = FirestoreConversationRepository(mock_db)
 
@@ -86,7 +86,7 @@ def test_firestore_conversation_create_rejects_missing_session():
 
     sess_snap = MagicMock()
     sess_snap.exists = False
-    mock_txn.get.return_value = sess_snap
+    mock_txn.get.side_effect = lambda *_: iter([sess_snap])
 
     repo = FirestoreConversationRepository(mock_db)
     with pytest.raises(ValueError, match="Session không tồn tại"):
@@ -107,7 +107,7 @@ def test_firestore_conversation_create_rejects_inactive_or_revoked_session():
         "status": "revoked",
         "expires_at": now + timedelta(days=10),
     }
-    mock_txn.get.return_value = sess_snap
+    mock_txn.get.side_effect = lambda *_: iter([sess_snap])
 
     repo = FirestoreConversationRepository(mock_db)
     with pytest.raises(ValueError, match="không ở trạng thái active"):
@@ -128,7 +128,7 @@ def test_firestore_conversation_create_rejects_expired_session():
         "status": "active",
         "expires_at": now - timedelta(seconds=1),
     }
-    mock_txn.get.return_value = sess_snap
+    mock_txn.get.side_effect = lambda *_: iter([sess_snap])
 
     repo = FirestoreConversationRepository(mock_db)
     with pytest.raises(ValueError, match="Session đã hết hạn"):
@@ -150,7 +150,7 @@ def test_firestore_conversation_create_rejects_concurrent_cleanup():
         "status": "revoked",
         "expires_at": now - timedelta(days=1),
     }
-    mock_txn.get.return_value = sess_snap
+    mock_txn.get.side_effect = lambda *_: iter([sess_snap])
 
     repo = FirestoreConversationRepository(mock_db)
     with pytest.raises(ValueError, match="không ở trạng thái active"):
@@ -250,7 +250,7 @@ def test_firestore_conversation_append_message_atomic_sequence():
     conv_snap.exists = True
     conv_snap.to_dict.return_value = {"last_sequence_number": 3}
     
-    mock_txn.get.side_effect = [sess_snap, msg_snap, conv_snap]
+    mock_txn.get.side_effect = [iter([sess_snap]), iter([msg_snap]), iter([conv_snap])]
 
     repo = FirestoreConversationRepository(mock_db)
     msg = repo.append_message("conv-1", "user", "Tin nhắn kiểm thử", owner_id="sess-1")
@@ -303,7 +303,7 @@ def test_firestore_conversation_append_message_idempotency_atomic():
         "sequence_number": 5,
         "request_id": "req-duplicate-1"
     }
-    mock_txn.get.side_effect = [sess_snap, existing_snap]
+    mock_txn.get.side_effect = [iter([sess_snap]), iter([existing_snap])]
 
     repo = FirestoreConversationRepository(mock_db)
     result = repo.append_message(
@@ -355,7 +355,7 @@ def test_firestore_conversation_append_message_idempotency_conflict():
         "sequence_number": 1,
         "request_id": "req-duplicate-1"
     }
-    mock_txn.get.side_effect = [sess_snap, existing_snap]
+    mock_txn.get.side_effect = [iter([sess_snap]), iter([existing_snap])]
 
     repo = FirestoreConversationRepository(mock_db)
     # Tái sử dụng request_id nhưng gửi nội dung khác bắt buộc phải báo lỗi xung đột
@@ -373,7 +373,7 @@ def test_firestore_conversation_append_message_rejects_missing_session():
 
     sess_snap = MagicMock()
     sess_snap.exists = False
-    mock_txn.get.return_value = sess_snap
+    mock_txn.get.side_effect = lambda *_: iter([sess_snap])
 
     repo = FirestoreConversationRepository(mock_db)
     with pytest.raises(ValueError, match="Session không tồn tại"):
@@ -393,7 +393,7 @@ def test_firestore_conversation_append_message_rejects_inactive_or_revoked_sessi
         "status": "revoked",
         "expires_at": now + timedelta(days=10),
     }
-    mock_txn.get.return_value = sess_snap
+    mock_txn.get.side_effect = lambda *_: iter([sess_snap])
 
     repo = FirestoreConversationRepository(mock_db)
     with pytest.raises(ValueError, match="không ở trạng thái active"):
@@ -413,7 +413,7 @@ def test_firestore_conversation_append_message_rejects_expired_session():
         "status": "active",
         "expires_at": now - timedelta(seconds=10),
     }
-    mock_txn.get.return_value = sess_snap
+    mock_txn.get.side_effect = lambda *_: iter([sess_snap])
 
     repo = FirestoreConversationRepository(mock_db)
     with pytest.raises(ValueError, match="Session đã hết hạn"):
@@ -618,7 +618,7 @@ def test_firestore_conversation_append_message_now_evaluated_inside_transaction(
     conv_snap.exists = True
     conv_snap.to_dict.return_value = {"last_sequence_number": 0}
 
-    mock_txn.get.side_effect = [sess_snap, msg_snap, conv_snap]
+    mock_txn.get.side_effect = [iter([sess_snap]), iter([msg_snap]), iter([conv_snap])]
 
     repo = FirestoreConversationRepository(mock_db)
     msg = repo.append_message("conv-1", "user", "Kiểm tra retry", owner_id="sess-1")
@@ -668,7 +668,7 @@ def test_firestore_conversation_midway_error_and_non_existent_consistency():
     msg_snap.exists = False
 
     # conv_snap không tồn tại
-    mock_txn.get.side_effect = [sess_snap, msg_snap, snap_not_found]
+    mock_txn.get.side_effect = [iter([sess_snap]), iter([msg_snap]), iter([snap_not_found])]
 
     with pytest.raises(ValueError, match="không tồn tại hoặc không có quyền"):
         repo.append_message("missing-conv", "user", "Tin nhắn lỗi", owner_id="sess-1")
@@ -690,7 +690,7 @@ def test_firestore_conversation_missing_session_error_does_not_leak_token(write)
     token = "secret-session-token"
     mock_db = MagicMock()
     mock_db.transactional = _create_mock_transactional()
-    mock_db.transaction.return_value.get.return_value.exists = False
+    mock_db.transaction.return_value.get.side_effect = lambda *_: iter([MagicMock(exists=False)])
 
     with pytest.raises(ValueError, match="Session không tồn tại") as exc_info:
         write(FirestoreConversationRepository(mock_db), token)

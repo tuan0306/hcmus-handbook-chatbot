@@ -38,9 +38,9 @@ def test_conversation_config_from_canonical_yaml():
     assert cfg.cookie_httponly is True
     assert cfg.cookie_samesite == "lax"
     assert cfg.cookie_path == "/"
-    assert cfg.firestore_project_id is None
+    assert cfg.firestore_project_id == "hcmus-handbook-chatbot"
     assert cfg.firestore_database_id == "(default)"
-    assert cfg.firestore_credentials_path is None
+    assert cfg.firestore_credentials_path == "secrets/hcmus-handbook-chatbot.json"
     assert cfg.firestore_emulator_host is None
 
 

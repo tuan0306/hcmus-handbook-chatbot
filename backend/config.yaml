@@ -89,9 +89,10 @@ conversation:
   cookie_httponly: true
   cookie_samesite: "lax"
   cookie_path: "/"
-  firestore_project_id: null
+  firestore_project_id: "hcmus-handbook-chatbot"
   firestore_database_id: "(default)"
-  firestore_credentials_path: null
+  # Tính từ backend/; secrets/ đã được gitignore. Đặt null khi deploy trên Google Cloud để dùng ADC.
+  firestore_credentials_path: "secrets/hcmus-handbook-chatbot.json"
   firestore_emulator_host: null
 
 

@@ -95,7 +95,7 @@ def test_firestore_session_repo_touch_active_and_reject_expired():
         "expires_at": active_expiry,
         "status": "active"
     }
-    mock_txn.get.return_value = active_snap
+    mock_txn.get.side_effect = lambda *_: iter([active_snap])
     
     touched = repo.touch_session("sess-1", new_expiry)
     assert touched is not None
@@ -115,7 +115,7 @@ def test_firestore_session_repo_touch_active_and_reject_expired():
         "expires_at": past_expiry,
         "status": "active"
     }
-    mock_txn.get.return_value = expired_snap
+    mock_txn.get.side_effect = lambda *_: iter([expired_snap])
     
     expired_result = repo.touch_session("sess-expired", new_expiry)
     assert expired_result is None
@@ -149,7 +149,7 @@ def test_firestore_session_repo_touch_rejects_missing_expires_at():
         "expires_at": None,
         "status": "active"
     }
-    mock_txn.get.return_value = incomplete_snap
+    mock_txn.get.side_effect = lambda *_: iter([incomplete_snap])
     
     result = repo.touch_session("sess-incomplete", new_expiry)
     assert result is None
@@ -247,7 +247,7 @@ def test_firestore_session_repo_touch_now_evaluated_inside_transaction():
         "last_seen_at": now - timedelta(days=1),
         "expires_at": curr_expiry,
     }
-    mock_txn.get.return_value = snap
+    mock_txn.get.side_effect = lambda *_: iter([snap])
 
     touched = repo.touch_session("sess-retry", new_expiry)
     assert touched is not None

@@ -72,7 +72,7 @@ class FirestoreConversationRepository(ConversationRepository):
             now = datetime.now(timezone.utc)
 
             # 1. Kiểm tra nguyên tử tính hợp lệ của Session cha trước khi ghi dữ liệu
-            sess_snap = txn.get(sess_ref)
+            sess_snap = next(txn.get(sess_ref))
             if not sess_snap.exists:
                 raise ValueError(f"Session không tồn tại hoặc không có quyền truy cập: {mask_session_id(owner_id)}")
 
@@ -209,7 +209,7 @@ class FirestoreConversationRepository(ConversationRepository):
             now = datetime.now(timezone.utc)
 
             # 1. Kiểm tra nguyên tử tính hợp lệ của Session cha trước khi cho phép ghi bất kỳ dữ liệu nào
-            sess_snap = txn.get(sess_ref)
+            sess_snap = next(txn.get(sess_ref))
             if not sess_snap.exists:
                 raise ValueError(f"Session không tồn tại hoặc không có quyền truy cập: {mask_session_id(owner_id)}")
 
@@ -232,7 +232,7 @@ class FirestoreConversationRepository(ConversationRepository):
                 raise ValueError("Session đã hết hạn, không thể ghi thêm tin nhắn")
 
             # 2. Kiểm tra nguyên tử sự tồn tại của tin nhắn theo ID trong transaction (Idempotency)
-            msg_snap = txn.get(msg_ref)
+            msg_snap = next(txn.get(msg_ref))
             if msg_snap.exists:
                 edata = msg_snap.to_dict() or {}
                 edata.setdefault("message_id", msg_snap.id)
@@ -244,7 +244,7 @@ class FirestoreConversationRepository(ConversationRepository):
                 return Message(**edata)
 
             # 3. Xác thực hội thoại và tăng biến đếm số thứ tự một cách nguyên tử
-            conv_snap = txn.get(conv_ref)
+            conv_snap = next(txn.get(conv_ref))
             if not conv_snap.exists:
                 raise ValueError("Cuộc hội thoại không tồn tại hoặc không có quyền truy cập")
             

@@ -99,7 +99,7 @@ class FirestoreSessionRepository(SessionRepository):
 
         def _step(txn) -> Optional[Session]:
             now = datetime.now(timezone.utc)
-            snapshot = txn.get(doc_ref)
+            snapshot = next(txn.get(doc_ref))
             if not snapshot.exists:
                 return None
             data = snapshot.to_dict() or {}

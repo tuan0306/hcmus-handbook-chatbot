@@ -10,9 +10,10 @@ from src.database.firestore.client import (
 
 @pytest.fixture(autouse=True)
 def clean_client_cache():
-    """Tự động dọn dẹp cache client trước và sau mỗi bài kiểm thử."""
+    """Tự động dọn cache client và khôi phục biến môi trường (client có ghi FIRESTORE_EMULATOR_HOST)."""
     clear_firestore_client_cache()
-    yield
+    with patch.dict(os.environ):
+        yield
     clear_firestore_client_cache()
 
 def test_firestore_client_config():
