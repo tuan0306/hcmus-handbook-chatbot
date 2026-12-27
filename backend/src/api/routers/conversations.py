@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
 
-from ..dependencies import ConversationRepositoryDep, RequiredSessionDep
+from ..dependencies import ConversationGuardDep, ConversationRepositoryDep, RequiredSessionDep
 from ..schemas import ConversationSummary, MessageItem
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -37,6 +37,11 @@ def get_messages(
 
 @router.delete("/{conversation_id}", status_code=204)
 def delete_conversation(
-    conversation_id: UUID, session: RequiredSessionDep, conversations: ConversationRepositoryDep
+    conversation_id: UUID,
+    session: RequiredSessionDep,
+    conversations: ConversationRepositoryDep,
+    guard: ConversationGuardDep,
 ) -> None:
-    conversations.delete_conversation(str(conversation_id), session.session_id)
+    """Trả 409 khi hội thoại đang chờ câu trả lời, vì câu trả lời đó sẽ không còn chỗ để lưu."""
+    with guard.hold(str(conversation_id)):
+        conversations.delete_conversation(str(conversation_id), session.session_id)

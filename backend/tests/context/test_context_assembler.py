@@ -42,15 +42,7 @@ def create_mock_retrieval_result(
 def make_config(**overrides) -> ContextAssemblyConfig:
     sibling_cfg = overrides.pop("sibling_expansion", None)
     if sibling_cfg is None:
-        sibling_cfg = SiblingExpansionConfig(
-            enabled=True,
-            trigger_phrases=[
-                "có đủ các điều kiện sau",
-                "các điều kiện sau",
-                "các trường hợp sau",
-                "bao gồm các nội dung sau",
-            ],
-        )
+        sibling_cfg = SiblingExpansionConfig(enabled=True)
     elif isinstance(sibling_cfg, dict):
         sibling_cfg = SiblingExpansionConfig(**sibling_cfg)
 
@@ -394,49 +386,48 @@ def test_sibling_expansion_deduplicates_existing_retrieval_hits():
     assert "child_a" not in context.expanded_chunk_ids
 
 
-# (5) chunk point=None nhưng không có dấu hiệu mở đầu danh sách thì không kích hoạt
-def test_sibling_expansion_not_triggered_without_intro_phrase():
-    entry = HierarchyEntry(
-        chunk_id="normal_chunk",
-        source_file="doc.pdf",
-        doc_title="Quy chế",
-        chapter=None,
-        article="Điều 1",
-        clause="1.",
-        point=None,
-        chunk_index=1,
-        content="Sinh viên cần hoàn thành nghĩa vụ học phí đúng thời hạn.",
-    )
-    sibling = HierarchyEntry(
-        chunk_id="child_a",
-        source_file="doc.pdf",
-        doc_title="Quy chế",
-        chapter=None,
-        article="Điều 1",
-        clause="1.",
-        point="a)",
-        chunk_index=2,
-        content="a) Chi tiết đóng tiền",
+def _entry(chunk_id: str, content: str, point: str | None = None, index: int = 0) -> HierarchyEntry:
+    return HierarchyEntry(
+        chunk_id=chunk_id, source_file="doc.pdf", doc_title="Quy chế", chapter=None, article="Điều 22",
+        clause="1.", point=point, chunk_index=index, content=content,
     )
 
-    index = make_hierarchy_index([entry, sibling])
-    assembler = ContextAssembler(make_config(), hierarchy_index=index)
 
-    hits = [create_mock_hit("normal_chunk", entry.content)]
-    res = RetrievalResult(
-        hits=hits,
-        route=RouteType.COHERE_RERANK,
-        detector=None,
-        selector=None,
-        expansion=None,
-        rerank=None,
-        fallback=PipelineFallback(),
-        latency=PipelineLatency(0, 0, 0, 0, 0, 0, 0, 0, 0),
-    )
+# (5) mọi khoản có điểm con đều được mở rộng, dù câu dẫn được viết thế nào
+@pytest.mark.parametrize(
+    "intro", ["1. Sinh viên phải có đủ tất cả các điều kiện theo quy định như sau:", "1. Học lại"]
+)
+def test_clause_with_child_points_is_expanded_whatever_its_wording(intro):
+    parent, child = _entry("p", intro), _entry("a", "a) Chi tiết", point="a)", index=1)
+    assembler = ContextAssembler(make_config(), hierarchy_index=make_hierarchy_index([parent, child]))
 
-    context = assembler.assemble(res)
-    assert context.chunk_ids == ["normal_chunk"]
-    assert len(context.expanded_chunk_ids) == 0
+    context = assembler.assemble(create_mock_retrieval_result([create_mock_hit("p", intro)]))
+
+    assert context.chunk_ids == ["p", "a"]
+
+
+def test_child_point_hit_does_not_pull_its_siblings():
+    a, b = _entry("a", "a) Gồm các trường hợp sau", point="a)"), _entry("b", "b) Hai", point="b)", index=1)
+    assembler = ContextAssembler(make_config(), hierarchy_index=make_hierarchy_index([a, b]))
+
+    context = assembler.assemble(create_mock_retrieval_result([create_mock_hit("a", a.content)]))
+
+    assert context.chunk_ids == ["a"]
+
+
+def test_child_hit_dropped_by_budget_is_restored_by_expansion():
+    """Điểm con đứng sau một chunk quá lớn bị loại ở giai đoạn 1 vẫn phải được bù khi còn ngân sách."""
+    parent, child = _entry("p", "1. Điều kiện như sau:"), _entry("a", "a) Chi tiết", point="a)", index=1)
+    config = make_config(max_context_tokens=100, chars_per_token=1.0)
+    assembler = ContextAssembler(config, hierarchy_index=make_hierarchy_index([parent, child]))
+
+    context = assembler.assemble(create_mock_retrieval_result([
+        create_mock_hit("p", parent.content),
+        create_mock_hit("big", "x" * 500, rank=2),
+        create_mock_hit("a", child.content, rank=3),
+    ]))
+
+    assert context.chunk_ids == ["p", "a"]
 
 
 # (6) không có metadata/index hợp lệ thì giữ nguyên hành vi
@@ -464,7 +455,7 @@ def test_sibling_expansion_no_hierarchy_index_keeps_baseline():
 
 # (7) feature disabled thì context giống baseline
 def test_sibling_expansion_disabled_keeps_baseline():
-    config = make_config(sibling_expansion={"enabled": False, "trigger_phrases": ["có đủ các điều kiện sau"]})
+    config = make_config(sibling_expansion={"enabled": False})
     parent_entry = HierarchyEntry(
         chunk_id="parent",
         source_file="doc.pdf",
@@ -1098,7 +1089,7 @@ def test_7_sibling_expansion_disabled_keeps_baseline():
     )
     index = make_hierarchy_index([parent, child])
     config = make_config(
-        sibling_expansion={"enabled": False, "trigger_phrases": ["có đủ các điều kiện sau"]}
+        sibling_expansion={"enabled": False}
     )
     assembler = ContextAssembler(config, hierarchy_index=index)
 

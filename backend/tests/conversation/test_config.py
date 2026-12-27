@@ -11,8 +11,6 @@ def _valid_config_data() -> dict:
         "storage_backend": "in_memory",
         "retention_days": 30,
         "cleanup_batch_size": 200,
-        "history_max_messages": 6,
-        "history_max_chars": 3000,
         "cookie_name": "hcmus_session",
         "cookie_secure": False,
         "cookie_httponly": True,
@@ -31,8 +29,6 @@ def test_conversation_config_from_canonical_yaml():
     assert cfg.storage_backend == "firestore"
     assert cfg.retention_days == 30
     assert cfg.cleanup_batch_size == 200
-    assert cfg.history_max_messages == 6
-    assert cfg.history_max_chars == 3000
     assert cfg.cookie_name == "hcmus_session"
     assert cfg.cookie_secure is False
     assert cfg.cookie_httponly is True
@@ -61,8 +57,6 @@ def test_conversation_config_no_silent_defaults_on_missing_fields():
         "cleanup_batch_size",
         "firestore_database_id",
         "storage_backend",
-        "history_max_messages",
-        "history_max_chars",
     ]:
         data = _valid_config_data()
         del data[missing_field]
@@ -83,11 +77,6 @@ def test_conversation_config_rejects_invalid_types_and_constraints():
     data_bad_batch["cleanup_batch_size"] = -5
     with pytest.raises(ValidationError):
         ConversationConfig(**data_bad_batch)
-
-    data_bad_msg = _valid_config_data()
-    data_bad_msg["history_max_messages"] = 0
-    with pytest.raises(ValidationError):
-        ConversationConfig(**data_bad_msg)
 
     # Sai kiểu dữ liệu (chuỗi thay vì số)
     data_wrong_type = _valid_config_data()

@@ -12,6 +12,7 @@ async def hide_unexpected_errors(request: Request, call_next):
 
     Lỗi Firestore chứa đường dẫn sessions/<token>, nên chỉ log loại lỗi và vị trí code.
     """
+    request.state.new_session_cookie = None
     try:
         return await call_next(request)
     except Exception as exc:
@@ -22,4 +23,8 @@ async def hide_unexpected_errors(request: Request, call_next):
             type(exc).__name__,
             "".join(traceback.format_tb(exc.__traceback__)),
         )
-        return JSONResponse({"detail": "Hệ thống gặp lỗi, vui lòng thử lại sau."}, status_code=500)
+        response = JSONResponse({"detail": "Hệ thống gặp lỗi, vui lòng thử lại sau."}, status_code=500)
+        # Câu hỏi đã được lưu dưới session mới; thiếu cookie thì trình duyệt không bao giờ thấy lại nó.
+        if request.state.new_session_cookie:
+            response.set_cookie(**request.state.new_session_cookie)
+        return response

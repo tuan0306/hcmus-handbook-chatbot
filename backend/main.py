@@ -19,6 +19,7 @@ def main():
     app = create_app(
         build_chat_pipeline(app_config, conversation_repo),
         SessionService(session_repo, conversation_config),
+        chat_requests_per_minute=app_config["api"]["chat_requests_per_minute"],
     )
     uvicorn.run(app, host="127.0.0.1", port=8000)
 

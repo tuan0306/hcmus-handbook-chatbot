@@ -130,7 +130,7 @@ def test_chat_pipeline_general():
 
     mock_retrieval.retrieve.assert_not_called()
     mock_assembler.assemble.assert_not_called()
-    mock_generator.generate_direct.assert_called_once_with("Python là gì?")
+    mock_generator.generate_direct.assert_called_once_with("Python là gì?", [])
     mock_repo.append_message.assert_any_call("conv-1", "assistant", "General answer", "user-1")
 
 

@@ -41,7 +41,7 @@ def load_app_config() -> Dict[str, Any]:
     with CONFIG_PATH.open("r", encoding="utf-8") as f:
         app_config = yaml.safe_load(f) or {}
 
-    required_sections = ["llm", "query_understanding", "context_assembly", "generation", "retrieval", "conversation"]
+    required_sections = ["llm", "query_understanding", "context_assembly", "generation", "retrieval", "conversation", "api"]
     for section in required_sections:
         if section not in app_config or not isinstance(app_config[section], dict):
             raise KeyError(f"Thiếu section cấu hình bắt buộc trong config.yaml: '{section}'")

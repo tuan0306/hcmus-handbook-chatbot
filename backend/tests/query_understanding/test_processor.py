@@ -231,27 +231,22 @@ def test_llm_failure_returns_classified_fallback_with_sanitized_reason():
     assert "10.0.0.1" not in result.reason
 
 
-def test_history_window_skips_too_long_message_and_retains_older():
-    # Giả sử: msg3 (mới nhất) quá dài (>30 ký tự), nhưng msg2 ngắn (10 ký tự)
-    # Với continue, msg2 vẫn được giữ lại thay vì bị break sớm.
+def test_too_long_recent_message_is_shortened_and_older_ones_dropped():
+    """Bỏ tin gần nhất mà giữ tin cũ hơn sẽ khiến đại từ bị hiểu theo chủ đề cũ."""
     client = FakeGroqClient(make_output("Học phí CNTT?", "HANDBOOK_RELATED", 0.9))
     processor = QueryUnderstandingProcessor(make_config(history_max_messages=3, history_max_chars=20), client)
 
     now = datetime.now(timezone.utc)
     history = [
-        Message(role="user", content="Msg 1 ngắn", created_at=now, sequence_number=1),
-        Message(role="assistant", content="Msg 2 ngắn", created_at=now, sequence_number=2),
-        Message(role="user", content="Tin nhắn thứ ba này quá dài vượt quá hai mươi ký tự", created_at=now, sequence_number=3),
+        Message(role="user", content="Chủ đề cũ", created_at=now, sequence_number=1),
+        Message(role="assistant", content="Ngành CNTT học bốn năm và rất dài", created_at=now, sequence_number=2),
     ]
 
-    input_data = QueryUnderstandingInput(current_query="Học phí?", history=history)
-    result = processor.process(input_data)
+    processor.process(QueryUnderstandingInput(current_query="Học phí của nó?", history=history))
 
-    assert result.status == "success"
     human_msg = client.structured_llm.last_messages[1].content
-    assert "Msg 1 ngắn" in human_msg
-    assert "Msg 2 ngắn" in human_msg
-    assert "Tin nhắn thứ ba này quá dài" not in human_msg
+    assert "Assistant: Ngành CNTT học bốn n\n" in human_msg
+    assert "Chủ đề cũ" not in human_msg
 
 
 def test_whitespace_only_rewritten_query_rejected_by_schema():
@@ -290,3 +285,8 @@ def test_result_confidence_bounds():
             latency_ms=0.0,
         )
 
+
+def test_long_reason_is_shortened_instead_of_discarding_the_analysis():
+    output = make_output("Học phí?", "HANDBOOK_RELATED", 0.9, "x" * 600)
+
+    assert len(output.reason) == 500

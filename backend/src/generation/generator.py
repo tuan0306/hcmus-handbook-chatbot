@@ -1,8 +1,12 @@
 import time
 import logging
 import traceback
-from langchain_core.messages import HumanMessage, SystemMessage
+from typing import Sequence
+
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from src.conversation.schemas import Message
 from src.llm.client import GroqClient
+from src.llm.errors import classify_llm_error
 from src.context.schemas import AssembledContext
 from .config import AnswerGeneratorConfig
 from .schemas import GenerationResult
@@ -17,29 +21,8 @@ class AnswerGenerator:
         self.llm_client = llm_client
         self.config = config
 
-    @staticmethod
-    def _classify_error(exc: Exception) -> str:
-        status_code = getattr(exc, "status_code", None)
-        if status_code == 429:
-            return "rate_limit"
-        if isinstance(status_code, int) and status_code >= 500:
-            return "server_error"
-
-        text = str(exc).lower()
-        if "timeout" in text:
-            return "timeout"
-        if "rate limit" in text or "too many requests" in text:
-            return "rate_limit"
-        if "authentication" in text or "unauthorized" in text or "api key" in text:
-            return "auth_error"
-        return "error"
-
-    def _handle_error(self, exc: Exception, branch: str, latency_ms: float) -> GenerationResult:
-        status = self._classify_error(exc)
-        if status == "auth_error":
-            raise exc
-            
-        logger.error(f"Generation error in branch {branch}: {str(exc)}\n{traceback.format_exc()}")
+    def failure(self, status: str, branch: str = "fallback", latency_ms: float = 0.0) -> GenerationResult:
+        """Câu xin lỗi cố định, kèm status để client biết đây không phải câu trả lời thật."""
         return GenerationResult(
             answer=self.config.fallback_answer,
             branch=branch,
@@ -50,79 +33,53 @@ class AnswerGenerator:
             fallback=True
         )
 
+    def _generate(self, branch: str, system_prompt: str, query: str, history: Sequence[Message]) -> GenerationResult:
+        if not self.config.enabled:
+            return GenerationResult(
+                answer=self.config.fallback_answer, branch=branch, model="disabled",
+                status="disabled", latency_ms=0.0, usage={}, fallback=True
+            )
+
+        start_time = time.perf_counter()
+        try:
+            response = self.llm_client.llm.invoke([
+                SystemMessage(content=system_prompt),
+                *(HumanMessage(content=m.content) if m.role == "user" else AIMessage(content=m.content) for m in history),
+                HumanMessage(content=query),
+            ])
+            if not response.content.strip():
+                raise RuntimeError("LLM trả về câu trả lời rỗng.")
+
+            usage = {}
+            if hasattr(response, "response_metadata") and "token_usage" in response.response_metadata:
+                usage = response.response_metadata["token_usage"]
+
+            return GenerationResult(
+                answer=response.content,
+                branch=branch,
+                model=self.llm_client.model,
+                status="success",
+                latency_ms=(time.perf_counter() - start_time) * 1000.0,
+                usage=usage,
+                fallback=False
+            )
+        except Exception as exc:
+            status = classify_llm_error(exc)
+            if status == "auth_error":
+                raise
+
+            logger.error(f"Generation error in branch {branch}: {str(exc)}\n{traceback.format_exc()}")
+            return self.failure(status, branch, (time.perf_counter() - start_time) * 1000.0)
+
     def generate_rag(self, query: str, assembled_context: AssembledContext) -> GenerationResult:
-        if not self.config.enabled:
-            return GenerationResult(
-                answer=self.config.fallback_answer, branch="rag", model="disabled",
-                status="disabled", latency_ms=0.0, usage={}, fallback=True
-            )
+        system_prompt = RAG_SYSTEM_PROMPT.format(
+            context=assembled_context.context_str,
+            no_info_answer=self.config.no_info_answer
+        )
+        return self._generate("rag", system_prompt, query, history=())
 
-        start_time = time.perf_counter()
-
-        try:
-            sys_prompt = RAG_SYSTEM_PROMPT.format(
-                context=assembled_context.context_str,
-                no_info_answer=self.config.no_info_answer
-            )
-            messages = [
-                SystemMessage(content=sys_prompt),
-                HumanMessage(content=query)
-            ]
-            
-            response = self.llm_client.llm.invoke(messages)
-            latency_ms = (time.perf_counter() - start_time) * 1000.0
-            
-            usage = {}
-            if hasattr(response, "response_metadata") and "token_usage" in response.response_metadata:
-                usage = response.response_metadata["token_usage"]
-
-            return GenerationResult(
-                answer=response.content,
-                branch="rag",
-                model=self.llm_client.model,
-                status="success",
-                latency_ms=latency_ms,
-                usage=usage,
-                fallback=False
-            )
-        except Exception as exc:
-            latency_ms = (time.perf_counter() - start_time) * 1000.0
-            return self._handle_error(exc, "rag", latency_ms)
-
-    def generate_direct(self, query: str) -> GenerationResult:
-        if not self.config.enabled:
-            return GenerationResult(
-                answer=self.config.fallback_answer, branch="direct", model="disabled",
-                status="disabled", latency_ms=0.0, usage={}, fallback=True
-            )
-
-        start_time = time.perf_counter()
-        try:
-            sys_prompt = DIRECT_SYSTEM_PROMPT
-            messages = [
-                SystemMessage(content=sys_prompt),
-                HumanMessage(content=query)
-            ]
-            
-            response = self.llm_client.llm.invoke(messages)
-            latency_ms = (time.perf_counter() - start_time) * 1000.0
-            
-            usage = {}
-            if hasattr(response, "response_metadata") and "token_usage" in response.response_metadata:
-                usage = response.response_metadata["token_usage"]
-
-            return GenerationResult(
-                answer=response.content,
-                branch="direct",
-                model=self.llm_client.model,
-                status="success",
-                latency_ms=latency_ms,
-                usage=usage,
-                fallback=False
-            )
-        except Exception as exc:
-            latency_ms = (time.perf_counter() - start_time) * 1000.0
-            return self._handle_error(exc, "direct", latency_ms)
+    def generate_direct(self, query: str, history: Sequence[Message] = ()) -> GenerationResult:
+        return self._generate("direct", DIRECT_SYSTEM_PROMPT, query, history)
 
     def clarify(self) -> GenerationResult:
         # Nhánh Ambiguous: Trả về template trực tiếp, không gọi LLM

@@ -25,6 +25,8 @@ class CohereRerankerConfig:
     requests_per_minute: int = 10
     max_retries: int = 3
     rate_limit_buffer_seconds: float = 1.0
+    # None = chờ tới khi có quota (benchmark). API cần đặt để fallback sang hybrid thay vì treo người dùng.
+    max_wait_seconds: float | None = None
 
     @classmethod
     def from_environment(
@@ -36,6 +38,7 @@ class CohereRerankerConfig:
         requests_per_minute: int = 10,
         max_retries: int = 3,
         rate_limit_buffer_seconds: float = 1.0,
+        max_wait_seconds: float | None = None,
     ) -> "CohereRerankerConfig":
         if not isinstance(api_key_env, str) or not api_key_env.strip():
             raise RerankerError("Tên biến môi trường API key phải là chuỗi không rỗng.")
@@ -48,7 +51,8 @@ class CohereRerankerConfig:
             top_n=top_n,
             requests_per_minute=requests_per_minute,
             max_retries=max_retries,
-            rate_limit_buffer_seconds=rate_limit_buffer_seconds
+            rate_limit_buffer_seconds=rate_limit_buffer_seconds,
+            max_wait_seconds=max_wait_seconds,
         )
 
     def __post_init__(self) -> None:
@@ -66,6 +70,13 @@ class CohereRerankerConfig:
             raise RerankerError("max_retries phải là số nguyên >= 0.")
         if isinstance(self.rate_limit_buffer_seconds, bool) or not isinstance(self.rate_limit_buffer_seconds, (int, float)) or not math.isfinite(float(self.rate_limit_buffer_seconds)) or self.rate_limit_buffer_seconds < 0:
             raise RerankerError("rate_limit_buffer_seconds phải là số hữu hạn >= 0.")
+        if self.max_wait_seconds is not None and (
+            isinstance(self.max_wait_seconds, bool)
+            or not isinstance(self.max_wait_seconds, (int, float))
+            or not math.isfinite(self.max_wait_seconds)
+            or self.max_wait_seconds < 0
+        ):
+            raise RerankerError("max_wait_seconds phải là số hữu hạn >= 0 hoặc None.")
             
 @dataclass(frozen=True, slots=True)
 class CohereRerankResult(RerankResult):
@@ -124,11 +135,14 @@ class CohereReranker:
         rate_limit_wait_ms = 0.0
         retry_wait_ms = 0.0
         retry_count = 0
-        
+        max_wait = self._config.max_wait_seconds
+        # SDK tự retry (ngủ tới 60s) và chờ response tới 300s, nên giới hạn chờ phải áp dụng cho cả SDK.
+        request_options = None if max_wait is None else {"max_retries": 0, "timeout_in_seconds": 10}
+
         import time
         for attempt in range(self._config.max_retries + 1):
             # Wait for rate limit slot right before making the request
-            rate_limit_wait_ms += self._rate_limiter.wait_for_slot()
+            rate_limit_wait_ms += self._rate_limiter.wait_for_slot(max_wait)
             
             try:
                 t0 = time.perf_counter()
@@ -137,6 +151,7 @@ class CohereReranker:
                     query=query,
                     documents=list(docs),
                     top_n=top_n,
+                    request_options=request_options,
                 )
                 cohere_api_latency_ms = (time.perf_counter() - t0) * 1000.0
                 break
@@ -163,6 +178,8 @@ class CohereReranker:
                     # Retry-After unavailable -> exponential backoff (giới hạn 60s)
                     wait_time = min(2 ** attempt + 1.0, 60.0)
                     
+                if max_wait is not None and retry_wait_ms / 1000.0 + wait_time > max_wait:
+                    raise CohereRerankError(f"Cohere yêu cầu chờ {wait_time:.0f}s (429): {exc}", rate_limit_wait_ms, retry_wait_ms, retry_count) from exc
                 time.sleep(wait_time)
                 retry_wait_ms += wait_time * 1000.0
                 retry_count += 1

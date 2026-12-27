@@ -1,11 +1,10 @@
 import time
 import logging
-import json
 
-from pydantic import ValidationError
-from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import HumanMessage, SystemMessage
+from src.conversation.history import trim_history
 from src.llm.client import GroqClient
+from src.llm.errors import classify_llm_error
 from .schemas import (
     QueryUnderstandingInput,
     QueryUnderstandingOutput,
@@ -50,37 +49,6 @@ class QueryUnderstandingProcessor:
             fallback=True,
         )
 
-    @staticmethod
-    def _classify_error(exc: Exception) -> str:
-        if isinstance(exc, TimeoutError):
-            return "timeout"
-
-        if isinstance(exc, (ValidationError, OutputParserException, json.JSONDecodeError)):
-            return "schema_error"
-
-        status_code = getattr(exc, "status_code", None)
-        if status_code == 429:
-            return "rate_limit"
-        if isinstance(status_code, int) and status_code >= 500:
-            return "server_error"
-
-        text = f"{exc} {exc.__class__.__name__}".lower()
-        if "timeout" in text:
-            return "timeout"
-        if "rate limit" in text or "too many requests" in text:
-            return "rate_limit"
-        if "authentication" in text or "unauthorized" in text or "api key" in text:
-            return "auth_error"
-        if (
-            isinstance(exc, (TypeError, ValueError))
-            or "schema" in text
-            or "structured output" in text
-            or "parsing" in text
-            or "validation" in text
-        ):
-            return "schema_error"
-        return "error"
-
     def process(self, input_data: QueryUnderstandingInput) -> QueryUnderstandingResult:
         if not isinstance(input_data.current_query, str):
             return self._validation_result(str(input_data.current_query), "Query phải là chuỗi.")
@@ -111,17 +79,10 @@ class QueryUnderstandingProcessor:
 
         start_time = time.perf_counter()
 
-        # Áp dụng giới hạn cửa sổ lịch sử hội thoại
-        total_chars = 0
-        valid_history = []
-        for msg in reversed(input_data.history[-self.config.history_max_messages:]):
-            if total_chars + len(msg.content) <= self.config.history_max_chars:
-                valid_history.insert(0, msg)
-                total_chars += len(msg.content)
-            else:
-                continue
-
-        history_formatted = format_conversation_history(valid_history)
+        history = trim_history(
+            input_data.history[-self.config.history_max_messages:], self.config.history_max_chars
+        )
+        history_formatted = format_conversation_history(history)
 
         try:
             messages = [
@@ -163,7 +124,7 @@ class QueryUnderstandingProcessor:
 
         except Exception as exc:
             latency_ms = (time.perf_counter() - start_time) * 1000.0
-            status = self._classify_error(exc)
+            status = classify_llm_error(exc)
             logger.error(f"Query Understanding error ({status}): {exc}", exc_info=True)
             fallback_intent = self._resolve_ambiguous_intent()
             return QueryUnderstandingResult(

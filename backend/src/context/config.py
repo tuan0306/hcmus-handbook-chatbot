@@ -5,7 +5,6 @@ class SiblingExpansionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool
-    trigger_phrases: list[str] = Field(min_length=1)
 
 
 class ContextAssemblyConfig(BaseModel):

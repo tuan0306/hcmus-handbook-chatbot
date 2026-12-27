@@ -19,8 +19,6 @@ class ConversationConfig(BaseModel):
     storage_backend: Literal["in_memory", "firestore"]
     retention_days: int = Field(gt=0)
     cleanup_batch_size: int = Field(gt=0)
-    history_max_messages: int = Field(gt=0)
-    history_max_chars: int = Field(gt=0)
 
     # Session cookie cấu hình
     cookie_name: str = Field(min_length=1)

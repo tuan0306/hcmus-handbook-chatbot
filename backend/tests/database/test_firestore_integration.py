@@ -110,7 +110,8 @@ def test_concurrent_retries_with_same_request_id_store_one_message(conversations
 def test_authenticate_extends_active_and_rejects_revoked_session(sessions, config, new_session):
     service = SessionService(sessions, config)
     token = new_session()
-    before = sessions.get_session(token).expires_at
+    before = datetime.now(timezone.utc) + timedelta(days=1)
+    sessions.touch_session(token, before)
 
     assert service.authenticate(token).expires_at > before
     sessions.revoke_session(token)

@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 import pytest
 
@@ -13,8 +14,6 @@ def _make_config(**kwargs) -> ConversationConfig:
         "storage_backend": "in_memory",
         "retention_days": 30,
         "cleanup_batch_size": 200,
-        "history_max_messages": 6,
-        "history_max_chars": 3000,
         "cookie_name": "hcmus_session",
         "cookie_secure": False,
         "cookie_httponly": True,
@@ -64,7 +63,7 @@ def test_create_repositories_firestore_passes_all_client_configs():
         client_cfg = mock_get_client.call_args[0][0]
         assert client_cfg.project_id == "my-gcp-project"
         assert client_cfg.database_id == "custom-database"
-        assert client_cfg.credentials_path == "/path/to/credentials.json"
+        assert Path(client_cfg.credentials_path).as_posix().endswith("/path/to/credentials.json")
         assert client_cfg.emulator_host == "localhost:8080"
 
         # 2. Kiểm tra các repository được khởi tạo bằng db_client và batch_size tương ứng
@@ -79,3 +78,14 @@ def test_create_repositories_unsupported_backend():
     mock_cfg.storage_backend = "unsupported_storage"
     with pytest.raises(ValueError, match="không được hỗ trợ"):
         create_repositories(mock_cfg)
+
+
+def test_relative_credentials_path_is_resolved_from_backend_not_cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = _make_config(storage_backend="firestore", firestore_credentials_path="secrets/key.json")
+
+    with patch("src.database.firestore.get_firestore_client") as get_client:
+        create_repositories(cfg)
+
+    expected = Path(__file__).resolve().parents[2] / "secrets" / "key.json"
+    assert Path(get_client.call_args.args[0].credentials_path) == expected

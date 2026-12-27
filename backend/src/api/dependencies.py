@@ -24,6 +24,11 @@ def get_conversation_guard(request: Request) -> ConversationGuard:
     return request.app.state.conversation_guard
 
 
+def limit_chat_rate(request: Request) -> None:
+    """Chặn theo IP trước khi đụng tới session hay LLM. IP chỉ dùng chống lạm dụng, không phải danh tính."""
+    request.app.state.chat_rate_limiter.check(request.client.host if request.client else "")
+
+
 PipelineDep = Annotated[ChatPipeline, Depends(get_pipeline)]
 SessionServiceDep = Annotated[SessionService, Depends(get_session_service)]
 ConversationGuardDep = Annotated[ConversationGuard, Depends(get_conversation_guard)]

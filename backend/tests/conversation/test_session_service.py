@@ -50,6 +50,14 @@ def test_authenticate_accepts_valid_token_and_extends_expiry(service, repo):
     assert session.expires_at > near_expiry + timedelta(days=29)
 
 
+def test_authenticate_does_not_rewrite_recently_extended_session(service, repo, monkeypatch):
+    """Giao diện gọi nhiều API cùng lúc; ghi mỗi lần sẽ tranh chấp cùng một document Firestore."""
+    session = service.create_session()
+    monkeypatch.setattr(repo, "touch_session", lambda *_: pytest.fail("không được ghi lại session"))
+
+    assert service.authenticate(session.session_id) == session
+
+
 @pytest.mark.parametrize("token", [None, "", "A" * 43])
 def test_authenticate_rejects_missing_or_unknown_token(service, token):
     assert service.authenticate(token) is None

@@ -27,7 +27,6 @@ def get_firestore_client(config: FirestoreClientConfig) -> Any:
     - Hỗ trợ phân biệt môi trường:
         + Emulator (local/test): kết nối qua FIRESTORE_EMULATOR_HOST mà không đòi hỏi service account credentials.
         + Local / Triển khai (Production): nạp credentials từ file hoặc dùng Google Cloud Application Default Credentials (ADC).
-    - Ngăn chặn khởi tạo lặp lại ngoài ý muốn (bao gồm kiểm tra ứng dụng Firebase Admin nếu có).
     """
     cache_key = (config.project_id, config.database_id, config.credentials_path, config.emulator_host)
 
@@ -47,16 +46,6 @@ def get_firestore_client(config: FirestoreClientConfig) -> Any:
                 "Cần cài đặt thư viện google-cloud-firestore để thao tác với cơ sở dữ liệu Firestore. "
                 "Vui lòng cài đặt google-cloud-firestore hoặc firebase-admin."
             ) from e
-
-        # Ngăn chặn khởi tạo Firebase Admin app lặp lại ngoài ý muốn nếu thư viện firebase_admin được tải
-        if "firebase_admin" in sys.modules:
-            try:
-                import firebase_admin
-                # Kiểm tra nếu chưa có app mặc định thì mới khởi tạo, tránh ném lỗi ValueError: default app already exists
-                if not firebase_admin._apps:
-                    pass
-            except Exception:
-                pass
 
         try:
             kwargs = {}

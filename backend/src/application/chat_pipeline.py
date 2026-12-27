@@ -4,12 +4,16 @@ import logging
 from src.query_understanding.processor import QueryUnderstandingProcessor
 from src.query_understanding.schemas import QueryUnderstandingInput
 from src.conversation.conversation_repository import ConversationRepository
+from src.conversation.history import trim_history
 from src.retrieval.pipeline.retrieval_pipeline import RetrievalPipeline
 from src.context.assembler import ContextAssembler
 from src.generation.generator import AnswerGenerator
 from .schemas import ApplicationResult
 
 logger = logging.getLogger(__name__)
+
+# Các status mà AMBIGUOUS thật sự do câu hỏi (hoặc cấu hình), không phải do dịch vụ LLM lỗi.
+_CLARIFIABLE_STATUSES = {"success", "low_confidence_fallback", "disabled", "validation_error"}
 
 class ChatPipeline:
     """Orchestrates the entire chat flow: History -> Query Understanding -> Retrieval -> Context -> Generation"""
@@ -59,9 +63,15 @@ class ChatPipeline:
                 
         elif qu_result.intent == "GENERAL":
             # Nhánh câu hỏi tổng quát
-            generation_result = self.answer_generator.generate_direct(qu_result.rewritten_query)
+            generation_result = self.answer_generator.generate_direct(
+                qu_result.rewritten_query, trim_history(history, self.qu_processor.config.history_max_chars)
+            )
             
-        else: 
+        elif qu_result.status not in _CLARIFIABLE_STATUSES:
+            # Dịch vụ lỗi: báo lỗi, không yêu cầu người dùng diễn đạt lại một câu hỏi vốn đã rõ
+            generation_result = self.answer_generator.failure(qu_result.status)
+
+        else:
             # Nhánh câu hỏi mơ hồ (làm rõ)
             generation_result = self.answer_generator.clarify()
             

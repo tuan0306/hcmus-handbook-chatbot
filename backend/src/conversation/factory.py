@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Tuple
 
 from .config import ConversationConfig
@@ -5,6 +6,9 @@ from .in_memory_conversation_repository import InMemoryConversationRepository
 from .in_memory_session_repository import InMemorySessionRepository
 from .conversation_repository import ConversationRepository
 from .session_repository import SessionRepository
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
+
 
 def create_repositories(config: ConversationConfig) -> Tuple[SessionRepository, ConversationRepository]:
     """Hàm Factory khởi tạo SessionRepository và ConversationRepository theo cấu hình hệ thống.
@@ -19,10 +23,11 @@ def create_repositories(config: ConversationConfig) -> Tuple[SessionRepository, 
             FirestoreSessionRepository,
             FirestoreConversationRepository,
         )
+        credentials = config.firestore_credentials_path
         client_cfg = FirestoreClientConfig(
             project_id=config.firestore_project_id,
             database_id=config.firestore_database_id,
-            credentials_path=config.firestore_credentials_path,
+            credentials_path=str(BACKEND_ROOT / credentials) if credentials else None,
             emulator_host=config.firestore_emulator_host,
         )
         db_client = get_firestore_client(client_cfg)

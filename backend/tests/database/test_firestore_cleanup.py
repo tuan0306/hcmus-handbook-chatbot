@@ -14,8 +14,6 @@ def _make_config(**kwargs) -> ConversationConfig:
         "storage_backend": "firestore",
         "retention_days": 30,
         "cleanup_batch_size": 10,
-        "history_max_messages": 6,
-        "history_max_chars": 3000,
         "cookie_name": "hcmus_session",
         "cookie_secure": False,
         "cookie_httponly": True,

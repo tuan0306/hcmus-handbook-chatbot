@@ -37,6 +37,8 @@ retrieval:
     requests_per_minute: 10
     max_retries: 3
     rate_limit_buffer_seconds: 1.0
+    # Phải chờ quota lâu hơn mức này thì dùng luôn thứ tự hybrid.
+    max_wait_seconds: 2.0
     api_key_env: "COHERE_API_KEY"
 
 llm:
@@ -64,13 +66,6 @@ context_assembly:
   include_chunk_id: false
   sibling_expansion:
     enabled: true
-    trigger_phrases:
-      - "có đủ các điều kiện sau"
-      - "các điều kiện sau"
-      - "các trường hợp sau"
-      - "bao gồm các nội dung sau"
-      - "đáp ứng các điều kiện sau"
-      - "theo các quy định sau"
 
 generation:
   enabled: true
@@ -82,8 +77,6 @@ conversation:
   storage_backend: "firestore"
   retention_days: 30
   cleanup_batch_size: 200
-  history_max_messages: 6
-  history_max_chars: 3000
   cookie_name: "hcmus_session"
   cookie_secure: false
   cookie_httponly: true
@@ -95,4 +88,7 @@ conversation:
   firestore_credentials_path: "secrets/hcmus-handbook-chatbot.json"
   firestore_emulator_host: null
 
-
+api:
+  # Mỗi IP, cả trường dùng chung Wi-Fi có thể chung một IP nên đừng đặt quá thấp.
+  # Sau reverse proxy khác máy phải đặt FORWARDED_ALLOW_IPS, nếu không mọi người bị tính là một IP.
+  chat_requests_per_minute: 30

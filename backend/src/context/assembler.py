@@ -30,15 +30,6 @@ class ContextAssembler:
             return f"[Chunk ID: {entry.chunk_id} (bổ sung)]\nNội dung: {text}"
         return text
 
-    def _is_list_intro_trigger(self, content: str) -> bool:
-        if not self.config.sibling_expansion.enabled:
-            return False
-        clean_content = " ".join(content.lower().split())
-        return any(
-            phrase.lower() in clean_content
-            for phrase in self.config.sibling_expansion.trigger_phrases
-        )
-
     def assemble(self, retrieval_result: RetrievalResult) -> AssembledContext:
         hits = retrieval_result.hits
         if not hits:
@@ -57,7 +48,6 @@ class ContextAssembler:
             )
 
         original_hit_chunk_ids = [hit.chunk_id for hit in hits]
-        retrieval_chunk_ids_set = set(original_hit_chunk_ids)
 
         sep_len = len(self.config.chunk_separator)
 
@@ -103,7 +93,7 @@ class ContextAssembler:
         # ---------------------------------------------------------
         # Giai đoạn 2: Mở rộng bằng ngân sách còn dư
         # Duyệt các chunk gốc được giữ lại theo thứ tự rank.
-        # Chỉ xét mở rộng nếu thỏa điều kiện trigger.
+        # Khoản nào có điểm con thì bổ sung các điểm đó, không phụ thuộc câu dẫn.
         # ---------------------------------------------------------
         expanded_children_by_parent: dict[str, list[tuple[str, str]]] = {
             hit.chunk_id: [] for hit in kept_original_hits
@@ -123,11 +113,11 @@ class ContextAssembler:
         if can_expand:
             for hit in kept_original_hits:
                 entry = self.hierarchy_index.get_entry(hit.chunk_id)
-                if not (entry and entry.article and entry.clause):
+                if not (entry and entry.article and entry.clause) or entry.point:
                     continue
 
-                check_text = entry.content or hit.content
-                if not self._is_list_intro_trigger(check_text):
+                child_points = self.hierarchy_index.get_child_points(entry)
+                if not child_points:
                     continue
 
                 expansion_triggered = True
@@ -139,11 +129,10 @@ class ContextAssembler:
                 if group_id not in expanded_parent_groups:
                     expanded_parent_groups.append(group_id)
 
-                child_points = self.hierarchy_index.get_child_points(entry)
                 eligible_children = [
                     child
                     for child in child_points
-                    if child.chunk_id not in retrieval_chunk_ids_set
+                    if child.chunk_id not in seen_original_ids
                     and child.chunk_id not in all_expanded_chunk_ids
                 ]
                 total_potential_children += len(eligible_children)

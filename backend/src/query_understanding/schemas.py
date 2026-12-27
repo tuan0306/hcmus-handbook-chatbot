@@ -16,7 +16,7 @@ class QueryUnderstandingOutput(BaseModel):
     rewritten_query: str = Field(min_length=1)
     intent: IntentType
     confidence: float = Field(ge=0.0, le=1.0)
-    reason: str = Field(min_length=1, max_length=500)
+    reason: str = Field(min_length=1)
 
     @field_validator("rewritten_query")
     @classmethod
@@ -32,7 +32,8 @@ class QueryUnderstandingOutput(BaseModel):
         stripped = v.strip()
         if not stripped:
             raise ValueError("reason không được rỗng hoặc chỉ chứa khoảng trắng.")
-        return stripped
+        # reason chỉ để chẩn đoán, nên cắt bớt thay vì bỏ cả kết quả phân tích.
+        return stripped[:500]
 
 class QueryUnderstandingResult(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -1,6 +1,7 @@
 # Runtime dependencies for ingestion, validation, Qdrant access, and LLM routing.
 # Local embedding/benchmark-only packages stay outside the production image.
 
+cohere==7.0.8
 numpy==2.5.1
 pydantic==2.13.4
 PyMuPDF==1.28.2

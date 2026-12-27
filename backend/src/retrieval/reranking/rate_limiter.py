@@ -5,6 +5,8 @@ from collections import deque
 from dataclasses import dataclass
 from threading import Lock
 
+from .base import RerankerError
+
 @dataclass(frozen=True, slots=True)
 class RateLimiterConfig:
     requests_per_minute: int = 10
@@ -25,8 +27,8 @@ class CohereRateLimiter:
         self._history: deque[float] = deque()
         self._lock = Lock()
         
-    def wait_for_slot(self) -> float:
-        """Đợi cho đến khi có quota, trả về số ms đã chờ."""
+    def wait_for_slot(self, max_wait_seconds: float | None = None) -> float:
+        """Đợi cho đến khi có quota, trả về số ms đã chờ; báo lỗi ngay nếu phải chờ quá max_wait_seconds."""
         total_wait_ms = 0.0
         while True:
             with self._lock:
@@ -44,6 +46,9 @@ class CohereRateLimiter:
                 # Thời gian cần chờ = 60.0 - (hiện tại - cũ nhất) + buffer
                 wait_time = 60.0 - (now - oldest) + self.config.rate_limit_buffer_seconds
                 
+            if max_wait_seconds is not None and total_wait_ms / 1000.0 + wait_time > max_wait_seconds:
+                raise RerankerError(f"Hết quota Cohere, phải chờ {wait_time:.0f}s.")
+
             if wait_time > 0:
                 time.sleep(wait_time)
                 total_wait_ms += wait_time * 1000.0
