@@ -65,6 +65,7 @@ plan.md
 progress.md
 pipeline.md
 need_to_fix.md
+CLAUDE.md
 data/raw/*.pdf
 data/processed/*
 !data/processed/.gitkeep
