@@ -28,7 +28,7 @@ def _valid_config_data() -> dict:
 def test_conversation_config_from_canonical_yaml():
     """Kiểm tra config.yaml là nguồn cấu hình chuẩn và ConversationConfig ánh xạ chính xác."""
     cfg = ConversationConfig.from_yaml()
-    assert cfg.storage_backend == "in_memory"
+    assert cfg.storage_backend == "firestore"
     assert cfg.retention_days == 30
     assert cfg.cleanup_batch_size == 200
     assert cfg.history_max_messages == 6

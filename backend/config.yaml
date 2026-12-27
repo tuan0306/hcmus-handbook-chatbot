@@ -79,7 +79,7 @@ generation:
   no_info_answer: "Tôi không tìm thấy thông tin này trong Sổ tay Sinh viên HCMUS. Bạn có thể liên hệ phòng Đào tạo để được hỗ trợ."
 
 conversation:
-  storage_backend: "in_memory"
+  storage_backend: "firestore"
   retention_days: 30
   cleanup_batch_size: 200
   history_max_messages: 6

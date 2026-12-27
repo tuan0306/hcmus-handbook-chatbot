@@ -18,6 +18,7 @@ class HierarchyEntry:
     chunk_index: int
     content: str
     raw_content: Optional[str] = None
+    page_numbers: tuple[int, ...] = ()
 
 
 class ClauseHierarchyIndex:
@@ -64,6 +65,7 @@ class ClauseHierarchyIndex:
                     chunk_index=int(data.get("chunk_index", 0)),
                     content=data.get("content", ""),
                     raw_content=data.get("raw_content"),
+                    page_numbers=tuple(data.get("page_numbers") or ()),
                 )
                 entries_by_id[chunk_id] = entry
 
