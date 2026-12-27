@@ -11,3 +11,4 @@ langchain-groq>=0.3.8,<2.0.0
 google-cloud-firestore>=2.16.0
 fastapi==0.168.5
 uvicorn==0.58.0
+httpx==0.28.1

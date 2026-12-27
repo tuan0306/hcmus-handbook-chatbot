@@ -15,8 +15,9 @@ from src.database.qdrant.vector_store import (
     QdrantConnectionConfig,
     QdrantVectorStore,
 )
-from src.embeddings.embeddings import SentenceTransformerEmbeddingAdapter
+from src.embeddings.embeddings import EmbeddingModelSpec, SentenceTransformerEmbeddingAdapter
 from src.embeddings.locked_spec import locked_embedding_spec
+from src.embeddings.remote import RemoteEmbeddingModel
 from src.generation.config import AnswerGeneratorConfig
 from src.generation.generator import AnswerGenerator
 from src.llm.client import GroqClient
@@ -45,6 +46,17 @@ def load_app_config() -> Dict[str, Any]:
         if section not in app_config or not isinstance(app_config[section], dict):
             raise KeyError(f"Thiếu section cấu hình bắt buộc trong config.yaml: '{section}'")
     return app_config
+
+
+def build_query_embedding(spec: EmbeddingModelSpec) -> SentenceTransformerEmbeddingAdapter:
+    """Dùng dịch vụ trên Modal nếu có EMBEDDING_API_URL, ngược lại nạp model 2,3 GB ngay trên máy."""
+    url = os.environ.get("EMBEDDING_API_URL")
+    if not url:
+        return SentenceTransformerEmbeddingAdapter(spec=spec)
+    model = RemoteEmbeddingModel(
+        spec=spec, url=url, key=os.environ["EMBEDDING_API_KEY"], secret=os.environ["EMBEDDING_API_SECRET"]
+    )
+    return SentenceTransformerEmbeddingAdapter(spec=spec, model=model)
 
 
 def build_chat_pipeline(
@@ -76,7 +88,7 @@ def build_chat_pipeline(
         ),
         conversation_repository=conversation_repository,
         retrieval_pipeline=RetrievalPipeline.from_config(
-            embedding=SentenceTransformerEmbeddingAdapter(spec=spec),
+            embedding=build_query_embedding(spec),
             vector_store=QdrantVectorStore(contract=contract, connection=connection),
             config_path=CONFIG_PATH,
         ),
