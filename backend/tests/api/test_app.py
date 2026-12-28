@@ -105,6 +105,15 @@ def test_follow_up_uses_same_conversation_and_history_is_readable(client, pipeli
     assert [(c["conversation_id"], c["title"]) for c in client.get("/api/conversations").json()] == [(conv_id, "Câu 1")]
 
 
+def test_reloaded_history_keeps_sources(client):
+    chat = client.post("/api/chat", json={"message": "Hỏi"}).json()
+
+    messages = client.get(f"/api/conversations/{chat['conversation_id']}/messages").json()
+
+    assert chat["sources"]
+    assert [m["sources"] for m in messages] == [[], chat["sources"]]
+
+
 def test_responses_never_contain_session_token(client):
     chat = client.post("/api/chat", json={"message": "Hỏi"})
     conv_id = chat.json()["conversation_id"]

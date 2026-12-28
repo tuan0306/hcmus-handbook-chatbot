@@ -1,5 +1,6 @@
 """Khởi động API server. Chạy từ backend/: ..\\venv\\Scripts\\python.exe main.py"""
 
+import os
 from pathlib import Path
 
 import uvicorn
@@ -21,7 +22,7 @@ def main():
         SessionService(session_repo, conversation_config),
         chat_requests_per_minute=app_config["api"]["chat_requests_per_minute"],
     )
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    uvicorn.run(app, host=os.environ.get("API_HOST", "127.0.0.1"), port=8000)
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ def test_conversation_config_from_canonical_yaml():
     assert cfg.retention_days == 30
     assert cfg.cleanup_batch_size == 200
     assert cfg.cookie_name == "hcmus_session"
-    assert cfg.cookie_secure is False
+    assert cfg.cookie_secure is True
     assert cfg.cookie_httponly is True
     assert cfg.cookie_samesite == "lax"
     assert cfg.cookie_path == "/"

@@ -1,14 +1,14 @@
 import hashlib
 import uuid
 from datetime import datetime, timezone
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Sequence
 
 try:
     from google.cloud.firestore import transactional
 except ImportError:
     transactional = None
 
-from src.conversation.schemas import Conversation, Message, RoleType
+from src.conversation.schemas import Conversation, Message, RoleType, Source
 from src.conversation.conversation_repository import ConversationRepository
 from src.conversation.session_repository import mask_session_id
 
@@ -31,6 +31,7 @@ class FirestoreConversationRepository(ConversationRepository):
         - created_at: timestamp (UTC)
         - sequence_number: int
         - request_id: str | null
+        - sources: list[{title, article, clause, pages}] (thiếu ở tin nhắn cũ)
     """
 
     def __init__(self, db_client: Any, batch_size: int = 200):
@@ -180,6 +181,7 @@ class FirestoreConversationRepository(ConversationRepository):
         content: str,
         owner_id: str,
         request_id: Optional[str] = None,
+        sources: Sequence[Source] = (),
     ) -> Message:
         """Ghi tin nhắn mới vào hội thoại một cách nguyên tử qua Transaction.
         
@@ -259,6 +261,7 @@ class FirestoreConversationRepository(ConversationRepository):
                 "created_at": now,
                 "sequence_number": new_seq,
                 "request_id": request_id,
+                "sources": [source.model_dump() for source in sources],
             }
             txn.set(msg_ref, msg_data)
             txn.update(conv_ref, {

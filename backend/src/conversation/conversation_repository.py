@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
-from typing import List, Optional
-from .schemas import Conversation, Message, RoleType
+from typing import List, Optional, Sequence
+from .schemas import Conversation, Message, RoleType, Source
 
 class ConversationRepository(ABC):
     """Giao diện trừu tượng cho việc lưu trữ cuộc hội thoại và tin nhắn.
@@ -39,6 +39,7 @@ class ConversationRepository(ABC):
         content: str,
         owner_id: str,
         request_id: Optional[str] = None,
+        sources: Sequence[Source] = (),
     ) -> Message:
         """Ghi thêm một tin nhắn vào hội thoại với số thứ tự tăng tuần tự nguyên tử.
         

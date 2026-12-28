@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from src.conversation.schemas import Source
 from src.conversation.config import ConversationConfig
 from src.conversation.session_service import SessionService
 from src.database.firestore import (
@@ -69,8 +70,9 @@ def new_session(sessions, conversations, config):
 def test_messages_survive_new_repository_in_order(db, conversations, new_session):
     owner = new_session()
     conv_id = conversations.create_conversation(owner)
+    source = Source(title="Quy chế", article="Điều 3", clause=None, pages=[65, 66])
     conversations.append_message(conv_id, "user", "Học bổng là gì?", owner)
-    conversations.append_message(conv_id, "assistant", "Là khoản hỗ trợ.", owner)
+    conversations.append_message(conv_id, "assistant", "Là khoản hỗ trợ.", owner, sources=[source])
     conversations.append_message(conv_id, "user", "Điều kiện?", owner)
 
     reopened = FirestoreConversationRepository(db)
@@ -79,6 +81,7 @@ def test_messages_survive_new_repository_in_order(db, conversations, new_session
         "Học bổng là gì?", "Là khoản hỗ trợ.", "Điều kiện?",
     ]
     assert [m.sequence_number for m in reopened.get_recent_messages(conv_id, 2, owner)] == [2, 3]
+    assert [m.sources for m in reopened.get_recent_messages(conv_id, 3, owner)] == [[], [source], []]
 
 
 def test_other_session_cannot_access_conversation(conversations, new_session):

@@ -32,7 +32,9 @@ def get_messages(
     messages = conversations.get_recent_messages(str(conversation_id), limit, session.session_id)
     if messages is None:
         raise HTTPException(404, "Không tìm thấy cuộc hội thoại.")
-    return [MessageItem(role=m.role, content=m.content, created_at=m.created_at) for m in messages]
+    return [
+        MessageItem(role=m.role, content=m.content, created_at=m.created_at, sources=m.sources) for m in messages
+    ]
 
 
 @router.delete("/{conversation_id}", status_code=204)

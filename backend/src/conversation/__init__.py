@@ -1,6 +1,6 @@
 """Module quản lý hội thoại, session ẩn danh và bộ nhớ hội thoại."""
 
-from .schemas import Conversation, Message, RoleType, Session, SessionStatus
+from .schemas import Conversation, Message, RoleType, Session, SessionStatus, Source
 from .conversation_repository import ConversationRepository
 from .session_repository import (
     SessionRepository,
@@ -19,6 +19,7 @@ __all__ = [
     "RoleType",
     "Session",
     "SessionStatus",
+    "Source",
     "ConversationRepository",
     "SessionRepository",
     "compute_session_expiry",

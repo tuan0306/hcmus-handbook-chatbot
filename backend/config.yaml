@@ -80,7 +80,8 @@ conversation:
   retention_days: 30
   cleanup_batch_size: 200
   cookie_name: "hcmus_session"
-  cookie_secure: false
+  # Chrome và Firefox vẫn nhận cookie Secure trên http://localhost; Safari thì không.
+  cookie_secure: true
   cookie_httponly: true
   cookie_samesite: "lax"
   cookie_path: "/"

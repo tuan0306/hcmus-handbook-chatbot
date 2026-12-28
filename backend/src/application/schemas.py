@@ -1,6 +1,7 @@
 from dataclasses import dataclass
-from typing import Optional
+from typing import List, Optional
 
+from src.conversation.schemas import Source
 from src.query_understanding.schemas import QueryUnderstandingResult
 from src.retrieval.pipeline.retrieval_pipeline import RetrievalResult
 from src.context.schemas import AssembledContext
@@ -15,6 +16,7 @@ class ApplicationResult:
     context: Optional[AssembledContext]
     generation: GenerationResult
     total_latency_ms: float
+    sources: List[Source]
 
     @property
     def answer(self) -> str:
