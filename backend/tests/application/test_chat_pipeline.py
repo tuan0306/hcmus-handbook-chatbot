@@ -7,6 +7,7 @@ from src.retrieval.pipeline.retrieval_pipeline import (
     PipelineFallback,
     PipelineLatency,
 )
+from src.context.hierarchy_index import ClauseHierarchyIndex, HierarchyEntry
 from src.context.schemas import AssembledContext
 from src.generation.schemas import GenerationResult
 
@@ -33,13 +34,8 @@ def test_chat_pipeline_handbook():
     mock_retrieval = MagicMock()
     mock_retrieval.retrieve.return_value = RetrievalResult(
         hits=[],
-        route="COHERE_RERANK",
-        detector=None,
-        selector=None,
-        expansion=None,
-        rerank=None,
         fallback=PipelineFallback(),
-        latency=PipelineLatency(0, 0, 0, 0, 0, 0, 0, 0, 0),
+        latency=PipelineLatency(0, 0, 0, 0, 0, 0),
     )
 
     mock_assembler = MagicMock()
@@ -211,6 +207,38 @@ def test_chat_pipeline_unauthorized_conversation():
         pipeline.handle_query("Test query", conversation_id="conv-missing", owner_id="user-1")
 
     mock_repo.append_message.assert_not_called()
+
+
+def _entry(chunk_id, index, clause, pages, article="Điều 9"):
+    return HierarchyEntry(
+        chunk_id=chunk_id, source_file="s.pdf", doc_title="Quy chế", chapter=None, article=article, clause=clause,
+        point=None, chunk_index=index, content="x", page_numbers=pages,
+    )
+
+
+@pytest.mark.parametrize("cited, expected", [
+    ([2], [("Điều 5", "1.", [66])]),
+    ([1], [("Điều 9", None, [90, 91])]),          # cả danh sách cấp Điều là một nguồn, gộp trang
+    ([2, 1], [("Điều 5", "1.", [66]), ("Điều 9", None, [90, 91])]),
+    ([3], [("Điều 7", "2.", [70, 71])]),          # nhiều phần của cùng một Khoản
+    ([9, 0], []),                                 # số đoạn không tồn tại
+    ([], []),
+    (None, [("Điều 9", None, [90, 91]), ("Điều 5", "1.", [66]), ("Điều 7", "2.", [70, 71])]),
+])
+def test_sources_are_only_the_blocks_the_answer_used(cited, expected):
+    index = ClauseHierarchyIndex([
+        _entry("a", 1, None, (90,)), _entry("b", 2, "1.", (90, 91)), _entry("c", 3, "1.", (66,), "Điều 5"),
+        _entry("d", 4, "2.", (70,), "Điều 7"), _entry("e", 5, "2.", (71,), "Điều 7"),
+    ])
+    generator = MagicMock()
+    generator.config.no_info_answer = "Không có"
+    pipeline = ChatPipeline(MagicMock(), MagicMock(), MagicMock(), MagicMock(hierarchy_index=index), generator)
+    context = AssembledContext("x", [["a", "b"], ["c"], ["d", "e"]], False, 1)
+    generation = GenerationResult("Trả lời", "rag", "m", "success", 1.0, {}, False, cited_blocks=cited)
+
+    sources = pipeline._sources_of(context, generation)
+
+    assert [(s.article, s.clause, s.pages) for s in sources] == expected
 
 
 if __name__ == "__main__":

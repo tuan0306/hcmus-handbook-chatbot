@@ -64,6 +64,7 @@ def build_chat_pipeline(
 ) -> ChatPipeline:
     """Ghép nối toàn bộ dependency thật của ChatPipeline."""
     llm_client = GroqClient(config=LLMConfig.from_config(app_config["llm"]))
+    generation_config = AnswerGeneratorConfig(**app_config["generation"])
 
     chunks_path = PROCESSED_DIR / "processed_chunks.jsonl"
     hierarchy_index = None
@@ -96,6 +97,9 @@ def build_chat_pipeline(
             config=ContextAssemblyConfig(**app_config["context_assembly"]), hierarchy_index=hierarchy_index
         ),
         answer_generator=AnswerGenerator(
-            llm_client=llm_client, config=AnswerGeneratorConfig(**app_config["generation"])
+            llm_client=GroqClient(
+                config=LLMConfig.from_config({**app_config["llm"], "model": generation_config.model})
+            ),
+            config=generation_config,
         ),
     )

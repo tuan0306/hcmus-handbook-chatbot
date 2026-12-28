@@ -45,8 +45,8 @@ def pipeline():
         chunk_id="c1", source_file="s.pdf", doc_title="Quy chế", chapter=None, article="Điều 3",
         clause="Khoản 1", point=None, chunk_index=0, content="x", page_numbers=(65, 66),
     )
-    assembler = MagicMock(hierarchy_index=ClauseHierarchyIndex({"c1": entry}, {}))
-    assembler.assemble.return_value = AssembledContext("x", ["c1", "c1", "không-có"], False, 1)
+    assembler = MagicMock(hierarchy_index=ClauseHierarchyIndex([entry]))
+    assembler.assemble.return_value = AssembledContext("x", [["c1"], ["c1"], ["không-có"]], False, 1)
     generator = MagicMock()
     generator.generate_rag.return_value = _generation()
     return ChatPipeline(understanding, InMemoryConversationRepository(), MagicMock(), assembler, generator)

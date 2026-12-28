@@ -47,7 +47,7 @@ def main():
             
             if result.context and result.context.chunk_count > 0:
                 expanded_info = (
-                    f" (Bổ sung {len(result.context.expanded_chunk_ids)} chunk cùng khoản)"
+                    f" (Bổ sung {len(result.context.expanded_chunk_ids)} chunk cùng danh sách)"
                     if result.context.expanded_chunk_ids
                     else ""
                 )

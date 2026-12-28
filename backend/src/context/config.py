@@ -13,6 +13,5 @@ class ContextAssemblyConfig(BaseModel):
     max_context_tokens: int = Field(gt=0)
     chars_per_token: float = Field(gt=0.0)
     chunk_separator: str = Field(min_length=1)
-    include_chunk_id: bool
     sibling_expansion: SiblingExpansionConfig
 

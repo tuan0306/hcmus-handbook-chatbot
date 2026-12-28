@@ -63,8 +63,8 @@ def main():
     understanding.config.history_max_chars = 3000
     understanding.config.max_query_chars = 4000
     understanding.process.side_effect = understand
-    assembler.hierarchy_index = ClauseHierarchyIndex({"c1": entry}, {})
-    assembler.assemble.return_value = AssembledContext("x", ["c1"], False, 1)
+    assembler.hierarchy_index = ClauseHierarchyIndex([entry])
+    assembler.assemble.return_value = AssembledContext("x", [["c1"]], False, 1)
     generator.generate_rag.side_effect = generate
     pipeline = ChatPipeline(understanding, InMemoryConversationRepository(), MagicMock(), assembler, generator)
     sessions = SessionService(InMemorySessionRepository(), ConversationConfig.from_yaml())

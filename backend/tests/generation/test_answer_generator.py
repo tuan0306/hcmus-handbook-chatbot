@@ -41,6 +41,7 @@ def setup_generator(response_text="Mock response"):
     
     config = AnswerGeneratorConfig(
         enabled=True,
+        model="test-model",
         clarification_template="Bạn có thể nói rõ hơn không?",
         fallback_answer="Xin lỗi, hiện không thể xử lý.",
         no_info_answer="Không tìm thấy thông tin.",
@@ -49,7 +50,7 @@ def setup_generator(response_text="Mock response"):
 
 def test_generate_rag_success():
     gen, _ = setup_generator("Here is the handbook answer.")
-    context = AssembledContext(context_str="Context text", chunk_ids=["1", "2"], truncated=False, estimated_tokens=10)
+    context = AssembledContext(context_str="Context text", blocks=[["1"], ["2"]], truncated=False, estimated_tokens=10)
     
     res = gen.generate_rag("What is tuition?", context)
     assert res.status == "success"
@@ -57,10 +58,61 @@ def test_generate_rag_success():
     assert res.answer == "Here is the handbook answer."
     assert not res.fallback
 
+CONTEXT = AssembledContext(context_str="[Đoạn 1]\nMột tín chỉ là 15 tiết.", blocks=[["1"]], truncated=False, estimated_tokens=10)
+
+
+@pytest.mark.parametrize("line, cited", [
+    ("ĐOẠN ĐÃ DÙNG: 1, 3", [1, 3]),
+    ("**Đoạn đã dùng:** [3], [1], [3]", [3, 1]),
+    ("ĐOẠN ĐÃ DÙNG: không có", []),
+    ("ĐOẠN ĐÃ DÙNG:", []),
+])
+def test_cited_blocks_are_read_and_hidden_from_the_answer(line, cited):
+    gen, _ = setup_generator(f"15 tiết.\n- Ý khác\n\n{line}\n")
+
+    res = gen.generate_rag("Một tín chỉ mấy tiết?", CONTEXT)
+
+    assert (res.answer, res.cited_blocks) == ("15 tiết.\n- Ý khác", cited)
+
+
+def test_inline_block_references_are_removed():
+    """gpt-oss hay chèn trích dẫn kiểu 【...】 dù prompt cấm; người dùng không thấy các đoạn nên chúng vô nghĩa."""
+    gen, _ = setup_generator("Được hỗ trợ【Đoạn 1】. Trừ 50% [Đoạn 2] (Đoạn 1, Điều 9). Xem (Điều 9 – Đoạn 2).\nĐOẠN ĐÃ DÙNG: 1, 2")
+
+    res = gen.generate_rag("Hỏi", CONTEXT)
+
+    assert (res.answer, res.cited_blocks) == ("Được hỗ trợ. Trừ 50%. Xem (Điều 9).", [1, 2])
+
+
+def test_narrow_spaces_do_not_hide_references_or_the_citation_line():
+    """gpt-oss hay dùng dấu cách hẹp U+202F thay dấu cách thường."""
+    gen, _ = setup_generator("Buộc thôi học (Đoạn\u202f1).\nĐOẠN\u202fĐÃ\u202fDÙNG: 1")
+
+    res = gen.generate_rag("Hỏi", CONTEXT)
+
+    assert (res.answer, res.cited_blocks) == ("Buộc thôi học.", [1])
+
+
+def test_missing_citation_line_is_reported_as_unknown():
+    gen, _ = setup_generator("Đoạn đã dùng nhiều lần. Xem Điều 3.")
+
+    res = gen.generate_rag("Hỏi", CONTEXT)
+
+    assert (res.answer, res.cited_blocks) == ("Đoạn đã dùng nhiều lần. Xem Điều 3.", None)
+
+
+def test_answer_with_only_a_citation_line_is_a_failure():
+    gen, _ = setup_generator("ĐOẠN ĐÃ DÙNG: 1")
+
+    res = gen.generate_rag("Hỏi", CONTEXT)
+
+    assert (res.status, res.answer) == ("error", gen.config.fallback_answer)
+
+
 def test_generate_rag_fallback_on_timeout():
     gen, llm = setup_generator()
     llm.should_timeout = True
-    context = AssembledContext(context_str="Context text", chunk_ids=["1"], truncated=False, estimated_tokens=10)
+    context = AssembledContext(context_str="Context text", blocks=[["1"]], truncated=False, estimated_tokens=10)
     
     res = gen.generate_rag("Query", context)
     assert res.status == "timeout"
@@ -70,7 +122,7 @@ def test_generate_rag_fallback_on_timeout():
 def test_generate_rag_raise_on_auth_error():
     gen, llm = setup_generator()
     llm.should_auth_error = True
-    context = AssembledContext(context_str="Context text", chunk_ids=["1"], truncated=False, estimated_tokens=10)
+    context = AssembledContext(context_str="Context text", blocks=[["1"]], truncated=False, estimated_tokens=10)
     
     with pytest.raises(Exception) as excinfo:
         gen.generate_rag("Query", context)

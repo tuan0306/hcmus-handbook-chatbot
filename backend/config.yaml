@@ -11,26 +11,6 @@ retrieval:
     sparse_rrf_weight: 0.45
     collection_name: "hcmus_handbook_current"
 
-  table_detection:
-    min_rank_mass_threshold: 0.55
-    lexical_boost: 0.10
-    metadata_boost: 0.05
-    max_k: 30
-
-  table_seed_selection:
-    max_seed_groups: 3
-
-  table_expansion:
-    max_seed_groups: 3
-    max_siblings_per_group: 3
-    max_total_candidates: 40
-    collection_name: "hcmus_handbook_current"
-    fail_open: true
-    expand_target_seeds: true
-    expand_non_target_seeds: true
-    promote_non_target_base_siblings: true
-    add_non_target_new_siblings: true
-    
   cohere_rerank:
     model: "rerank-v3.5"
     top_n: 5
@@ -43,6 +23,7 @@ retrieval:
 
 llm:
   provider: "groq"
+  # Model phân loại và viết lại câu hỏi; model trả lời nằm ở generation.model.
   model: "openai/gpt-oss-20b"
   temperature: 0.0
   timeout_seconds: 10.0
@@ -65,12 +46,13 @@ context_assembly:
   max_context_tokens: 2500
   chars_per_token: 3.5
   chunk_separator: "\n\n---\n\n"
-  include_chunk_id: false
   sibling_expansion:
     enabled: true
 
 generation:
   enabled: true
+  # Groq tính hạn mức riêng cho từng model, nên tách hai model còn phục vụ được nhiều câu hơn dùng chung một.
+  model: "openai/gpt-oss-120b"
   clarification_template: "Bạn có thể nói rõ hơn câu hỏi không? Tôi chưa xác định được bạn đang hỏi về Sổ tay Sinh viên HCMUS hay về chủ đề khác."
   fallback_answer: "Xin lỗi, hiện tôi không thể xử lý yêu cầu của bạn. Vui lòng thử lại sau."
   no_info_answer: "Tôi không tìm thấy thông tin này trong Sổ tay Sinh viên HCMUS. Bạn có thể liên hệ phòng Đào tạo để được hỗ trợ."
