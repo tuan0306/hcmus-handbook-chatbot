@@ -110,6 +110,12 @@ def test_rejects_insecure_cookie_outside_development(repo, monkeypatch, app_env)
         SessionService(repo, _make_config(cookie_secure=False))
 
 
+def test_shipped_config_starts_in_production(repo, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+
+    SessionService(repo, ConversationConfig.from_yaml())
+
+
 def test_allows_insecure_cookie_in_development(repo, monkeypatch):
     monkeypatch.setenv("APP_ENV", "development")
 

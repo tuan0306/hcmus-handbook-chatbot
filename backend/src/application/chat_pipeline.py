@@ -1,13 +1,17 @@
 import time
 import logging
+from typing import List, Optional
 
 from src.query_understanding.processor import QueryUnderstandingProcessor
 from src.query_understanding.schemas import QueryUnderstandingInput
 from src.conversation.conversation_repository import ConversationRepository
 from src.conversation.history import trim_history
+from src.conversation.schemas import Source
 from src.retrieval.pipeline.retrieval_pipeline import RetrievalPipeline
 from src.context.assembler import ContextAssembler
+from src.context.schemas import AssembledContext
 from src.generation.generator import AnswerGenerator
+from src.generation.schemas import GenerationResult
 from .schemas import ApplicationResult
 
 logger = logging.getLogger(__name__)
@@ -75,9 +79,12 @@ class ChatPipeline:
             # Nhánh câu hỏi mơ hồ (làm rõ)
             generation_result = self.answer_generator.clarify()
             
-        # 4. Lưu câu trả lời của trợ lý
+        # 4. Lưu câu trả lời của trợ lý kèm nguồn, để đọc lại lịch sử vẫn thấy nguồn
+        sources = self._sources_of(context_result, generation_result)
         if generation_result and generation_result.answer:
-            self.conv_repo.append_message(conversation_id, "assistant", generation_result.answer, owner_id)
+            self.conv_repo.append_message(
+                conversation_id, "assistant", generation_result.answer, owner_id, sources=sources
+            )
             
         total_latency = (time.perf_counter() - start_time) * 1000.0
         
@@ -88,5 +95,23 @@ class ChatPipeline:
             retrieval=retrieval_result,
             context=context_result,
             generation=generation_result,
-            total_latency_ms=total_latency
+            total_latency_ms=total_latency,
+            sources=sources
         )
+
+    def _sources_of(self, context: Optional[AssembledContext], generation: GenerationResult) -> List[Source]:
+        """Các điều khoản đã đưa vào ngữ cảnh của câu trả lời, bỏ trùng và giữ thứ tự."""
+        index = self.context_assembler.hierarchy_index
+        if context is None or generation.status != "success" or index is None:
+            return []
+        # Prompt đặt câu này trong ngoặc kép nên LLM đôi khi chép luôn cả dấu ngoặc.
+        if generation.answer.strip(' \n"') == self.answer_generator.config.no_info_answer:
+            return []
+        sources: List[Source] = []
+        for entry in filter(None, map(index.get_entry, context.chunk_ids)):
+            source = Source(
+                title=entry.doc_title, article=entry.article, clause=entry.clause, pages=list(entry.page_numbers)
+            )
+            if source not in sources:
+                sources.append(source)
+        return sources

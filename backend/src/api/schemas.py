@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from src.conversation.schemas import RoleType
+from src.conversation.schemas import RoleType, Source
 
 
 class ChatRequest(BaseModel):
@@ -17,13 +17,6 @@ class ChatRequest(BaseModel):
 
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     conversation_id: Optional[UUID] = None
-
-
-class Source(BaseModel):
-    title: Optional[str]
-    article: Optional[str]
-    clause: Optional[str]
-    pages: List[int]
 
 
 class ChatResponse(BaseModel):
@@ -43,3 +36,4 @@ class MessageItem(BaseModel):
     role: RoleType
     content: str
     created_at: datetime
+    sources: List[Source]

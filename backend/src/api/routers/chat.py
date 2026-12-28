@@ -1,9 +1,4 @@
-from typing import List
-
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-
-from src.application.chat_pipeline import ChatPipeline
-from src.application.schemas import ApplicationResult
 
 from ..dependencies import (
     ConversationGuardDep,
@@ -14,7 +9,7 @@ from ..dependencies import (
     limit_chat_rate,
     require_session,
 )
-from ..schemas import ChatRequest, ChatResponse, Source
+from ..schemas import ChatRequest, ChatResponse
 
 router = APIRouter(tags=["chat"])
 
@@ -58,23 +53,5 @@ def chat(
         conversation_id=conversation_id,
         answer=result.answer,
         status=result.generation.status,
-        sources=_sources_of(result, pipeline),
+        sources=result.sources,
     )
-
-
-def _sources_of(result: ApplicationResult, pipeline: ChatPipeline) -> List[Source]:
-    """Các điều khoản đã đưa vào ngữ cảnh của câu trả lời, bỏ trùng và giữ thứ tự."""
-    index = pipeline.context_assembler.hierarchy_index
-    if result.context is None or result.generation.status != "success" or index is None:
-        return []
-    # Prompt đặt câu này trong ngoặc kép nên LLM đôi khi chép luôn cả dấu ngoặc.
-    if result.answer.strip(' \n"') == pipeline.answer_generator.config.no_info_answer:
-        return []
-    sources: List[Source] = []
-    for entry in filter(None, map(index.get_entry, result.context.chunk_ids)):
-        source = Source(
-            title=entry.doc_title, article=entry.article, clause=entry.clause, pages=list(entry.page_numbers)
-        )
-        if source not in sources:
-            sources.append(source)
-    return sources

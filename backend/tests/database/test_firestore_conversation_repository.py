@@ -1,6 +1,7 @@
 import pytest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
+from src.conversation.schemas import Source
 from src.database.firestore.conversation_repository import FirestoreConversationRepository
 
 def _create_mock_transactional():
@@ -253,12 +254,18 @@ def test_firestore_conversation_append_message_atomic_sequence():
     mock_txn.get.side_effect = [iter([sess_snap]), iter([msg_snap]), iter([conv_snap])]
 
     repo = FirestoreConversationRepository(mock_db)
-    msg = repo.append_message("conv-1", "user", "Tin nhắn kiểm thử", owner_id="sess-1")
+    source = Source(title="Quy chế", article="Điều 3", clause=None, pages=[65, 66])
+    msg = repo.append_message("conv-1", "assistant", "Tin nhắn kiểm thử", owner_id="sess-1", sources=[source])
 
     assert msg.sequence_number == 4
-    assert msg.role == "user"
+    assert msg.role == "assistant"
     assert msg.content == "Tin nhắn kiểm thử"
+    assert msg.sources == [source]
     mock_txn.set.assert_called_once()
+    # SDK Firestore chỉ ghi được kiểu dữ liệu thuần, không ghi được model Pydantic.
+    assert mock_txn.set.call_args[0][1]["sources"] == [
+        {"title": "Quy chế", "article": "Điều 3", "clause": None, "pages": [65, 66]}
+    ]
     mock_txn.update.assert_called_once()
     update_data = mock_txn.update.call_args[0][1]
     assert update_data["last_sequence_number"] == 4

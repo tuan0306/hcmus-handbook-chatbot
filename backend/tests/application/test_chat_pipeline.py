@@ -74,7 +74,7 @@ def test_chat_pipeline_handbook():
 
     mock_repo.get_recent_messages.assert_called_once_with("conv-1", limit=5, owner_id="user-1")
     mock_repo.append_message.assert_any_call("conv-1", "user", "Học phí thế nào?", "user-1")
-    mock_repo.append_message.assert_any_call("conv-1", "assistant", "Handbook answer", "user-1")
+    mock_repo.append_message.assert_any_call("conv-1", "assistant", "Handbook answer", "user-1", sources=[])
     mock_retrieval.retrieve.assert_called_once_with("Học phí trường HCMUS năm 2024?")
     mock_assembler.assemble.assert_called_once()
     mock_generator.generate_rag.assert_called_once()
@@ -131,7 +131,7 @@ def test_chat_pipeline_general():
     mock_retrieval.retrieve.assert_not_called()
     mock_assembler.assemble.assert_not_called()
     mock_generator.generate_direct.assert_called_once_with("Python là gì?", [])
-    mock_repo.append_message.assert_any_call("conv-1", "assistant", "General answer", "user-1")
+    mock_repo.append_message.assert_any_call("conv-1", "assistant", "General answer", "user-1", sources=[])
 
 
 def test_chat_pipeline_ambiguous():
@@ -185,7 +185,7 @@ def test_chat_pipeline_ambiguous():
     mock_retrieval.retrieve.assert_not_called()
     mock_assembler.assemble.assert_not_called()
     mock_generator.clarify.assert_called_once()
-    mock_repo.append_message.assert_any_call("conv-1", "assistant", "Bạn có thể nói rõ hơn được không?", "user-1")
+    mock_repo.append_message.assert_any_call("conv-1", "assistant", "Bạn có thể nói rõ hơn được không?", "user-1", sources=[])
 
 
 def test_chat_pipeline_unauthorized_conversation():

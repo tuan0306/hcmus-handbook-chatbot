@@ -1,8 +1,8 @@
 import threading
 import uuid
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
-from .schemas import Conversation, Message, RoleType
+from typing import Dict, List, Optional, Sequence
+from .schemas import Conversation, Message, RoleType, Source
 from .conversation_repository import ConversationRepository
 
 class InMemoryConversationRepository(ConversationRepository):
@@ -54,6 +54,7 @@ class InMemoryConversationRepository(ConversationRepository):
         content: str,
         owner_id: str,
         request_id: Optional[str] = None,
+        sources: Sequence[Source] = (),
     ) -> Message:
         with self._lock:
             conv = self._conversations.get(conversation_id)
@@ -81,6 +82,7 @@ class InMemoryConversationRepository(ConversationRepository):
                 created_at=now,
                 sequence_number=seq_num,
                 request_id=request_id,
+                sources=list(sources),
             )
             
             conv.messages.append(msg)
