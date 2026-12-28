@@ -32,7 +32,7 @@ retrieval:
     add_non_target_new_siblings: true
     
   cohere_rerank:
-    model: "rerank-multilingual-v3.0"
+    model: "rerank-v3.5"
     top_n: 5
     requests_per_minute: 10
     max_retries: 3
@@ -47,6 +47,8 @@ llm:
   temperature: 0.0
   timeout_seconds: 10.0
   max_retries: 2
+  # Key cuối cùng phải chờ quota lâu hơn mức này (mỗi lần thử) thì báo lỗi ngay thay vì treo người dùng.
+  max_wait_seconds: 5.0
   structured_output_method: "json_schema"
   structured_output_strict: true
 
