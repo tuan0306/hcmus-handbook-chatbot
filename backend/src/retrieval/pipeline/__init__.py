@@ -4,7 +4,6 @@ from .retrieval_pipeline import (
     PipelineHit,
     PipelineFallback,
     PipelineLatency,
-    RouteType,
 )
 
 __all__ = [
@@ -13,5 +12,4 @@ __all__ = [
     "PipelineHit",
     "PipelineFallback",
     "PipelineLatency",
-    "RouteType",
 ]

@@ -100,17 +100,28 @@ class ChatPipeline:
         )
 
     def _sources_of(self, context: Optional[AssembledContext], generation: GenerationResult) -> List[Source]:
-        """Các điều khoản đã đưa vào ngữ cảnh của câu trả lời, bỏ trùng và giữ thứ tự."""
+        """Mỗi đoạn câu trả lời đã dùng là một nguồn. LLM không khai đoạn nào đã dùng thì lấy mọi đoạn trong ngữ cảnh."""
         index = self.context_assembler.hierarchy_index
         if context is None or generation.status != "success" or index is None:
             return []
         # Prompt đặt câu này trong ngoặc kép nên LLM đôi khi chép luôn cả dấu ngoặc.
         if generation.answer.strip(' \n"') == self.answer_generator.config.no_info_answer:
             return []
+        cited = generation.cited_blocks
+        if cited is None:
+            cited = range(1, len(context.blocks) + 1)
         sources: List[Source] = []
-        for entry in filter(None, map(index.get_entry, context.chunk_ids)):
+        for number in cited:
+            block = context.blocks[number - 1] if 0 < number <= len(context.blocks) else []
+            entries = list(filter(None, map(index.get_entry, block)))
+            if not entries:
+                continue
+            clauses = {entry.clause for entry in entries}
             source = Source(
-                title=entry.doc_title, article=entry.article, clause=entry.clause, pages=list(entry.page_numbers)
+                title=entries[0].doc_title,
+                article=entries[0].article,
+                clause=clauses.pop() if len(clauses) == 1 else None,
+                pages=sorted({page for entry in entries for page in entry.page_numbers}),
             )
             if source not in sources:
                 sources.append(source)
