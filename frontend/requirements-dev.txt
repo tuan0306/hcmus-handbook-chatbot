@@ -1,0 +1,4 @@
+-r requirements.txt
+
+# Test chạy FE với app FastAPI thật, nên cần cả ../backend/requirements.txt.
+pytest==9.1.1
