@@ -126,6 +126,29 @@ def test_article_is_not_a_list_when_its_intro_does_not_end_with_a_colon():
     assert assemble([intro, *ARTICLE[1:]], ["k1"]).blocks == [["k1"]]
 
 
+POLICY = [
+    entry("basis", "Căn cứ Nghị định số 57/2017/NĐ-CP.", 1, article=None, clause=None),
+    entry("who", "1. Đối tượng: dân tộc Lô Lô, Chứt", 2, article=None, clause="1."),
+    entry("level", "2. Mức hỗ trợ: 100% mức lương cơ sở", 3, article=None, clause="2."),
+]
+
+
+@pytest.mark.parametrize("hit", ["basis", "who", "level"])
+def test_short_policy_without_articles_is_taken_whole(hit):
+    """Mức hỗ trợ tách khỏi đối tượng thì LLM không biết ai được hưởng mức nào."""
+    other = entry("khác", "2. Mức hỗ trợ: 60%", 4, article=None, clause="2.", title="Chính sách khác")
+
+    assert assemble([*POLICY, other], [hit]).blocks == [["basis", "who", "level"]]
+
+
+def test_document_without_articles_is_left_alone_when_it_has_no_clauses_or_holds_tables():
+    preamble = [entry(i, i, n, article=None, clause=None) for n, i in enumerate(["căn cứ", "phạm vi"])]
+    tables = [POLICY[0], POLICY[1], replace(POLICY[2], table_group_id="bảng")]
+
+    assert assemble(preamble, ["căn cứ"]).blocks == [["căn cứ"]]
+    assert assemble(tables, ["who"]).blocks == [["who"]]
+
+
 def test_expansion_can_be_disabled():
     context = assemble(CLAUSE, ["lead", "khác"], enabled=False)
 
