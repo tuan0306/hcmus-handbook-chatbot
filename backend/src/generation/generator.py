@@ -21,7 +21,12 @@ _CITATION_LINE = re.compile(
     r"(?:^|\n)[ \t*_]*" + CITATION_LABEL.replace(" ", r"\s") + r"[\s*_]*:([^\n]*)\s*$", re.IGNORECASE
 )
 # Người dùng không thấy các đoạn, nên dẫn chiếu tới số đoạn (kể cả kiểu 【...】 riêng của gpt-oss) phải bỏ đi.
-_INLINE_REFERENCE = re.compile(r"[^\S\n]*(?:【[^】]*】|[\[(]Đoạn\s\d[^\])]*[\])]|[–—-]\s*Đoạn\s\d+)")
+_WORDED_REFERENCE = r"theo\s[^.,;()\n]{0,20}(?:trong|tại|ở)\sđoạn\s\d+"
+_INLINE_REFERENCE = re.compile(
+    r"[^\S\n]*(?:【[^】]*】|[\[(]Đoạn\s\d[^\])]*[\])]|[–—-]\s*Đoạn\s\d+"
+    rf"|\({_WORDED_REFERENCE}\)|(?:[–—-]\s*)?{_WORDED_REFERENCE})",
+    re.IGNORECASE,
+)
 
 
 def _split_citations(answer: str) -> tuple[str, Optional[list[int]]]:

@@ -29,7 +29,7 @@ class HierarchyEntry:
 class ClauseHierarchyIndex:
     """
     Index phân cấp cấu trúc văn bản được nạp một lần lúc startup,
-    hỗ trợ tra cứu nhanh metadata của chunk và danh sách (Khoản hoặc Điều) chứa nó.
+    hỗ trợ tra cứu nhanh metadata của chunk và danh sách (Khoản, Điều hoặc văn bản không chia Điều) chứa nó.
     """
 
     def __init__(self, entries: Iterable[HierarchyEntry]) -> None:
@@ -39,10 +39,9 @@ class ClauseHierarchyIndex:
         articles: dict[tuple, list[HierarchyEntry]] = {}
         clauses: dict[tuple, list[HierarchyEntry]] = {}
         for entry in ordered:
-            if entry.article:
-                articles.setdefault(_article_key(entry), []).append(entry)
-                if entry.clause:
-                    clauses.setdefault((*_article_key(entry), entry.clause), []).append(entry)
+            articles.setdefault(_article_key(entry), []).append(entry)
+            if entry.article and entry.clause:
+                clauses.setdefault((*_article_key(entry), entry.clause), []).append(entry)
 
         self._lists_by_id: dict[str, list[HierarchyEntry]] = {}
         # Điều ghi sau để ghi đè Khoản: danh sách cấp Điều đã bao gồm mọi Khoản và điểm của nó.
@@ -51,7 +50,14 @@ class ClauseHierarchyIndex:
                 self._lists_by_id.update((member.chunk_id, members) for member in members)
         for members in articles.values():
             intro = [member for member in members if not member.clause]
-            if intro and len(intro) < len(members) and _text(intro[-1]).rstrip().endswith(":"):
+            if len(intro) == len(members):
+                continue
+            if members[0].article:
+                is_list = bool(intro) and _text(intro[-1]).rstrip().endswith(":")
+            else:
+                # Văn bản ngắn chỉ có Khoản (đối tượng, mức hỗ trợ, thủ tục): tách ra thì không biết mức nào của ai.
+                is_list = not any(member.table_group_id for member in members)
+            if is_list:
                 self._lists_by_id.update((member.chunk_id, members) for member in members)
 
         self._second_headers: dict[str, str] = {}

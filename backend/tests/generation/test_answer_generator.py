@@ -84,9 +84,20 @@ def test_inline_block_references_are_removed():
     assert (res.answer, res.cited_blocks) == ("Được hỗ trợ. Trừ 50%. Xem (Điều 9).", [1, 2])
 
 
+def test_worded_block_references_are_removed():
+    gen, _ = setup_generator(
+        "Cấp 12 tháng – theo quy định trong đoạn 2. Miễn học phí (theo quy định tại Đoạn 3). "
+        "Trong giai đoạn 2 thì theo Điều 5.\nĐOẠN ĐÃ DÙNG: 2, 3"
+    )
+
+    res = gen.generate_rag("Hỏi", CONTEXT)
+
+    assert res.answer == "Cấp 12 tháng. Miễn học phí. Trong giai đoạn 2 thì theo Điều 5."
+
+
 def test_narrow_spaces_do_not_hide_references_or_the_citation_line():
     """gpt-oss hay dùng dấu cách hẹp U+202F thay dấu cách thường."""
-    gen, _ = setup_generator("Buộc thôi học (Đoạn\u202f1).\nĐOẠN\u202fĐÃ\u202fDÙNG: 1")
+    gen, _ = setup_generator("Buộc thôi học (Đoạn\u202f1) (đoạn 2).\nĐOẠN\u202fĐÃ\u202fDÙNG: 1")
 
     res = gen.generate_rag("Hỏi", CONTEXT)
 

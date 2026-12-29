@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import re
+from threading import Lock
 from typing import (
     Any,
     Iterator,
@@ -784,6 +785,9 @@ class QdrantVectorStore:
 
         self._contract=contract
         self._client=client if client is not None else connection.build_client()
+        # QdrantClient đổi câu hỏi thành vector BM25 qua một bộ đệm dùng chung, không an toàn khi nhiều luồng cùng tìm.
+        # shortcut: các lượt tìm chạy lần lượt, tách client theo luồng khi việc chờ nhau thành đáng kể.
+        self._bm25_lock=Lock()
 
     @property
     def contract(self):
@@ -1398,15 +1402,16 @@ class QdrantVectorStore:
                 raise VectorStoreOperationError(f"Lỗi tách từ trên query_text: {exc}") from exc
 
         try:
-            response=self._client.query_points(
-                collection_name=name,
-                query=bm25_spec.document(search_text),
-                using=bm25_spec.vector_name,
-                query_filter=query_filter,
-                limit=limit,
-                with_payload=True,
-                with_vectors=with_vectors,
-            )
+            with self._bm25_lock:
+                response=self._client.query_points(
+                    collection_name=name,
+                    query=bm25_spec.document(search_text),
+                    using=bm25_spec.vector_name,
+                    query_filter=query_filter,
+                    limit=limit,
+                    with_payload=True,
+                    with_vectors=with_vectors,
+                )
         except Exception as exc:
             raise VectorStoreOperationError(
                 f"Sparse search on {name!r} failed: {exc}"
@@ -1479,14 +1484,15 @@ class QdrantVectorStore:
         )
 
         try:
-            response=self._client.query_points(
-                collection_name=name,
-                prefetch=list(prefetch),
-                query=models.RrfQuery(rrf=models.Rrf(k=rrf_k, weights=list(rrf_weights) if rrf_weights is not None else None)),
-                limit=limit,
-                with_payload=True,
-                with_vectors=False,
-            )
+            with self._bm25_lock:
+                response=self._client.query_points(
+                    collection_name=name,
+                    prefetch=list(prefetch),
+                    query=models.RrfQuery(rrf=models.Rrf(k=rrf_k, weights=list(rrf_weights) if rrf_weights is not None else None)),
+                    limit=limit,
+                    with_payload=True,
+                    with_vectors=False,
+                )
         except Exception as exc:
             raise VectorStoreOperationError(
                 f"Hybrid search on {name!r} failed: {exc}"

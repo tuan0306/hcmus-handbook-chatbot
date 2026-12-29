@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
+import threading
+import time
 from types import SimpleNamespace
 from typing import Any, Mapping, Sequence
 
@@ -837,6 +840,31 @@ class TestUpsertAndSearch:
                 sparse_query_text="test",
                 rrf_weights=(-1.0, 0.5),
             )
+
+    def test_bm25_searches_never_enter_the_client_together(self) -> None:
+        """QdrantClient gom câu BM25 trong bộ đệm dùng chung: hai luồng vào cùng lúc là hỏng truy vấn của nhau."""
+        store,fake=make_store(contract=make_hybrid_contract())
+        inside=threading.Semaphore(1)
+        overlaps=[]
+
+        def slow_query(**_: Any) -> SimpleNamespace:
+            alone=inside.acquire(blocking=False)
+            overlaps.append(not alone)
+            time.sleep(0.02)
+            if alone:
+                inside.release()
+            return SimpleNamespace(points=[])
+
+        fake.query_points=slow_query
+        searches=[
+            lambda: store.search_hybrid(dense_query_vector=[1.0,0.0,0.0],sparse_query_text="học bổng"),
+            lambda: store.search_sparse("học bổng"),
+        ]*3
+        with ThreadPoolExecutor(len(searches)) as pool:
+            for future in [pool.submit(search) for search in searches]:
+                future.result()
+
+        assert overlaps==[False]*len(searches)
 
     @pytest.mark.parametrize("limit",[True,False,0,-1,1.5])
     def test_dense_search_rejects_invalid_limit(self,limit: Any) -> None:
