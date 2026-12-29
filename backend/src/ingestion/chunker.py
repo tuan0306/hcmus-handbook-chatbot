@@ -217,7 +217,8 @@ class IngestionPipeline:
     state_machine: Optional[AdaptiveStateMachine] = None,
     contact_filter: Optional[ContactFilter] = None,
     table_extractor: Optional[TableExtractor] = None,
-    excluded_pages: Optional[dict[int,str]] = None):
+    excluded_pages: Optional[dict[int,str]] = None,
+    page_texts: Optional[dict[int,str]] = None):
 
         self.pdf_path=Path(pdf_path)
         if parser is None and not self.pdf_path.exists():
@@ -237,6 +238,8 @@ class IngestionPipeline:
             raise ValueError("excluded_pages chỉ được chứa page number >= 1")
         if any(not reason for reason in self.excluded_pages.values()):
             raise ValueError("Mỗi excluded page phải có lý do không rỗng")
+        # Nội dung chép tay cho trang là ảnh hoặc hỏng phông, dùng thay cho chữ đọc từ PDF.
+        self.page_texts=page_texts or {}
 
         self.text_splitter=DeterministicTextSplitter(
             min_chars=min_chunk_chars,
@@ -785,6 +788,10 @@ class IngestionPipeline:
                 continue
 
             events.append(BlockEvent(y0=block.y0,block=block))
+
+        if not tables:
+            # Giữ nguyên thứ tự đọc theo cột của PDFParser; xếp lại theo y0 sẽ trộn hai cột.
+            return events
         
         sorted_tables = sorted(tables, key=lambda item: item[1][1])
 
@@ -1046,6 +1053,30 @@ class IngestionPipeline:
             force_contact=self._contact_directory_active,
         )
 
+    @staticmethod
+    def _page_text_blocks(text: str,page_num: int):
+        # "# " là tên đơn vị, "## " là mục, còn lại mỗi đoạn cách nhau một dòng trống là một khối.
+        blocks=[]
+        for index,paragraph in enumerate(re.split(r"\n\s*\n",text.strip())):
+            body=paragraph.lstrip("#").strip()
+            level=len(paragraph)-len(paragraph.lstrip("#"))
+            font_size={0:9.0,1:24.0,2:14.0}[level]
+            blocks.append(RichBlock(
+                text=body,
+                page_num=page_num,
+                bbox=(40.0,20.0*index,380.0,20.0*index+15.0),
+                max_font_size=font_size,
+                bold_char_ratio=1.0 if level else 0.0,
+                is_full_bold=bool(level),
+                first_line_is_bold=bool(level),
+                is_uppercase=body.isupper(),
+                lines_data=[
+                    {"text":line,"max_font_size":font_size,"is_bold":bool(level),"bold_char_ratio":1.0 if level else 0.0}
+                    for line in body.splitlines()
+                ],
+            ))
+        return blocks
+
     def _handle_caption_block(self, block: RichBlock):
         # Caption vẫn phải đi qua zone/state machine để bảo toàn hierarchy, nhưng không đi vào body vì text sẽ được prepend vào Table Chunk.
         zone, zone_changed = self.zone_detector.update_zone(block)
@@ -1101,6 +1132,11 @@ class IngestionPipeline:
                 self._flush_contact()
                 self._flush_body()
                 self._last_table_context=None
+                continue
+
+            if page_num in self.page_texts:
+                for block in self._page_text_blocks(self.page_texts[page_num],page_num):
+                    self._handle_block(block)
                 continue
 
             if self.parser.is_skip_page(page,page_num):

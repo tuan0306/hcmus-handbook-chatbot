@@ -20,11 +20,11 @@ PROJECT_ROOT = BACKEND_ROOT.parent
 load_dotenv(BACKEND_ROOT / ".env", override=False)
 
 DEFAULT_COLLECTION = (
-    "hcmus_handbook_v1_0_0_vietnamese_embedding_v2_1b839efae1c4_"
+    "hcmus_handbook_v1_0_0_vietnamese_embedding_v2_2c0fc1303c08_"
     "3987b3e4bfe5_bm25_bffc2189edfa"
 )
 DEFAULT_ALIAS = "hcmus_handbook_current"
-DEFAULT_POINTS = 823
+DEFAULT_POINTS = 844
 DEFAULT_BUILD_REPORT = PROJECT_ROOT / "data" / "processed" / "vector_index_build_bm25_pyvi.json"
 DEFAULT_OUTPUT = PROJECT_ROOT / "data" / "processed" / "vector_alias_promotion_hybrid.json"
 

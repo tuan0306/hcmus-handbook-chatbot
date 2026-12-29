@@ -587,7 +587,7 @@ def test_real_corpus_matches_manifest() -> None:
         dependency_lock_path=dependency_lock_path,
     )
 
-    assert inspection.chunk_count == 823
+    assert inspection.chunk_count == 844
     assert manifest.validation.is_valid is True
     assert manifest.validation.error_count == 0
 

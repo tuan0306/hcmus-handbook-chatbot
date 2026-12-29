@@ -1,16 +1,16 @@
 {
   "gold_set_id": "hcmus-handbook-retrieval",
-  "gold_set_version": "1.0.0",
+  "gold_set_version": "1.1.0",
   "gold_schema_version": "1.0.0",
   "corpus_schema_version": "1.0.0",
   "corpus_ingestion_version": "1.0.0",
-  "corpus_chunks_sha256": "1b839efae1c45d427881fe9339ab25808b7f532cf2e54c99633ec67f000fc4f5",
+  "corpus_chunks_sha256": "2c0fc1303c08ba2cd05054ef8a3fe6891ca0882b7b22a101e9f7a8f299831383",
   "source_sha256": "9481c8545f68025800d4b3f4e173752b9731ce451b1c98a42a2cd4e748ba2a28",
   "query_count": 60,
   "created_at": "2026-09-02T15:38:17.986716Z",
-  "updated_at": "2026-09-03T04:00:52.105264Z",
+  "updated_at": "2026-12-29T04:45:37.169901Z",
   "review_status": "approved",
   "reviewer": "user",
   "review_timestamp": "2026-09-03T04:00:52.105264Z",
-  "notes": "Approved by the user after Batch A human review and final confirmation of the Codex-assisted corpus/PDF source audit for Batches B-D. This immutable gold set is the retrieval benchmark baseline."
+  "notes": "Approved by the user after Batch A human review and final confirmation of the Codex-assisted corpus/PDF source audit for Batches B-D. This immutable gold set is the retrieval benchmark baseline. 1.0.1: only the corpus hash changed after the heading fix of 2026-12-29; queries and labels are untouched, and every labelled chunk still exists with an identical body (checked automatically, not re-reviewed by a person). 1.1.0: chunk IDs were remapped after pages 19, 29, 33, 34, 44 and 50-53 entered the corpus and two-column pages were read in column order. Questions are untouched. 55 of 58 labels point to a chunk with the same pages and body; contact-005 and contact-007 point to the same card with its lines rearranged; contact-010 now has two relevant cards, because the e-mail and the phone number are printed in different columns. Not re-reviewed by a person."
 }
