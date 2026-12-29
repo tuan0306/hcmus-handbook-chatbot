@@ -62,6 +62,73 @@ def test_policy_bold_short_clause_title_is_still_recognized():
     assert body==""
 
 
+def test_policy_heading_starts_a_new_document():
+    """Ba chính sách trợ cấp từng mang chung tiêu đề "THÔNG TIN TRỢ CẤP XÃ HỘI" nên mức hỗ trợ bị lẫn nhau."""
+    sm=AdaptiveStateMachine()
+    sm.process_block(create_mock_block("THÔNG TIN TRỢ CẤP XÃ HỘI",is_full_bold=True,page_num=1),ZoneType.POLICY_ZONE)
+    sm.process_block(create_mock_block("3. Thủ tục, hồ sơ:",is_full_bold=True,page_num=1,y0=300,y1=320),ZoneType.POLICY_ZONE)
+
+    heading=create_mock_block("CHÍNH SÁCH SINH VIÊN KHUYẾT TẬT",is_full_bold=True,page_num=2,y0=28,y1=44)
+    state,body,_=sm.process_block(heading,ZoneType.POLICY_ZONE)
+
+    assert (state.doc_title,state.clause,body)==("CHÍNH SÁCH SINH VIÊN KHUYẾT TẬT",None,"")
+
+
+def test_policy_word_inside_a_sentence_is_not_a_heading():
+    sm=AdaptiveStateMachine()
+    sm.process_block(create_mock_block("THÔNG TIN TRỢ CẤP XÃ HỘI",is_full_bold=True),ZoneType.POLICY_ZONE)
+
+    sentence=create_mock_block("chính sách ưu tiên tuyển sinh và hỗ trợ học tập",y0=300,y1=320)
+    state,body,_=sm.process_block(sentence,ZoneType.POLICY_ZONE)
+
+    assert (state.doc_title,body)==("THÔNG TIN TRỢ CẤP XÃ HỘI",sentence.text)
+
+
+def test_calendar_program_stays_in_the_header_of_every_semester():
+    """Hai lịch năm học chỉ khác nhau ở tên chương trình, nên tên này phải đi theo mọi học kỳ."""
+    sm=AdaptiveStateMachine()
+    for text,size in (
+        ("KẾ HOẠCH NĂM HỌC 2025 - 2026",24.0),
+        ("ĐẠI HỌC HỆ CHÍNH QUY - CHƯƠNG TRÌNH ĐỀ ÁN",14.0),
+        ("(Dự kiến)",14.0),
+        ("HỌC KỲ 1",12.0),
+        ("HỌC KỲ 2",12.0),
+    ):
+        state,body,_=sm.process_block(create_mock_block(text,font_size=size,is_full_bold=True),ZoneType.INTRO_ZONE)
+        assert body==""
+
+    assert state.article=="KẾ HOẠCH NĂM HỌC 2025 - 2026 - ĐẠI HỌC HỆ CHÍNH QUY - CHƯƠNG TRÌNH ĐỀ ÁN"
+    assert state.clause=="HỌC KỲ 2"
+
+
+def test_numbered_intro_heading_keeps_its_parent():
+    """Thiếu mục cha thì "1. Kiến thức" không cho biết đó là chuẩn đầu ra."""
+    sm=AdaptiveStateMachine()
+    clauses=[
+        sm.process_block(create_mock_block(text,font_size=size,is_full_bold=True),ZoneType.INTRO_ZONE)[0].clause
+        for text,size in (("KHOA VẬT LÝ",24),("CHUẨN ĐẦU RA",14),("1. Kiến thức",12),("2. Kỹ năng mềm",12),("CƠ HỘI VIỆC LÀM",14))
+    ]
+
+    assert clauses==[None,"CHUẨN ĐẦU RA","CHUẨN ĐẦU RA - 1. Kiến thức","CHUẨN ĐẦU RA - 2. Kỹ năng mềm","CƠ HỘI VIỆC LÀM"]
+
+
+def test_small_print_regulation_summary_gets_its_own_headings():
+    """Trang 54: tiêu đề chỉ cỡ 9-10pt nên từng nằm dưới "KHOA VẬT LÝ"."""
+    sm=AdaptiveStateMachine()
+    sm.process_block(create_mock_block("KHOA VẬT LÝ",font_size=24,is_full_bold=True),ZoneType.INTRO_ZONE)
+    title=("TÓM TẮT QUY ĐỊNH VỀ CHUẨN TRÌNH ĐỘ NGOẠI NGỮ VÀ TỔ CHỨC","HỌC NGOẠI NGỮ DÀNH CHO SINH VIÊN")
+    for text in title:
+        state,body,_=sm.process_block(create_mock_block(text,font_size=9.9,is_full_bold=True),ZoneType.INTRO_ZONE)
+        assert body==""
+    assert (state.article,state.clause)==(" ".join(title),None)
+
+    state,body,_=sm.process_block(create_mock_block("3. Hiệu lực của chứng chỉ",font_size=9.2,is_full_bold=True),ZoneType.INTRO_ZONE)
+    assert (state.clause,body)==("3. Hiệu lực của chứng chỉ","")
+
+    state,body,_=sm.process_block(create_mock_block("b) Đối với chương trình đại trà:",font_size=8.5,is_full_bold=True),ZoneType.INTRO_ZONE)
+    assert (state.clause,body)==("3. Hiệu lực của chứng chỉ","b) Đối với chương trình đại trà:")
+
+
 def test_phone_number_prefix_is_not_promoted_to_clause():
     sm=AdaptiveStateMachine()
     block=create_mock_block(

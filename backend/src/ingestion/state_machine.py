@@ -44,7 +44,7 @@ class AdaptiveStateMachine:
         re.IGNORECASE | re.UNICODE,
     )
     DOC_TITLE_TRIGGER=re.compile(
-        r"^(QUY CHẾ|QUY ĐỊNH|NỘI QUY|THÔNG TIN|HƯỚNG DẪN THỰC HIỆN|HƯỚNG DẪN ĐÁNH GIÁ|ĐIỀU LỆ|PHỤ LỤC|PHỤC LỤC|BẢNG PHỤ LỤC|DANH MỤC|LƯU Ý)\b",
+        r"^(QUY CHẾ|QUY ĐỊNH|NỘI QUY|THÔNG TIN|HƯỚNG DẪN THỰC HIỆN|HƯỚNG DẪN ĐÁNH GIÁ|ĐIỀU LỆ|PHỤ LỤC|PHỤC LỤC|BẢNG PHỤ LỤC|DANH MỤC|LƯU Ý|CHÍNH SÁCH)\b",
         re.IGNORECASE | re.UNICODE
     )
 
@@ -82,6 +82,15 @@ class AdaptiveStateMachine:
         r"^(PHÒNG|KHOA|BAN|TRUNG TÂM|TRẠM|VIỆN|ĐOÀN|HỘI|THƯ VIỆN|BỘ MÔN|DỊCH VỤ|CƠ SỞ|KÝ TÚC XÁ|HỌC BỔNG|HOẠT ĐỘNG|HƯỚNG DẪN|THỦ TỤC|TIỆN ÍCH)\b",
         re.IGNORECASE | re.UNICODE
     )
+
+    # Hai lịch năm học chỉ khác nhau ở dòng này; để nó làm clause thì "HỌC KỲ 1" sẽ ghi đè mất.
+    CALENDAR_PROGRAM_PATTERN = re.compile(
+        r"^ĐẠI HỌC HỆ CHÍNH QUY - CHƯƠNG TRÌNH\b",
+        re.IGNORECASE | re.UNICODE
+    )
+
+    # Bản tóm tắt quy định nằm trong phần giới thiệu nhưng tiêu đề chỉ cỡ 9-10pt.
+    SUMMARY_TITLE_PATTERN = re.compile(r"^TÓM TẮT QUY ĐỊNH\b", re.IGNORECASE | re.UNICODE)
 
     def __init__(self):
         self.state=DocumentState()
@@ -203,13 +212,31 @@ class AdaptiveStateMachine:
                 len(words)<=15 and not text_clean.endswith(('.',':',';',','))
             )
 
+            in_summary=bool(self.SUMMARY_TITLE_PATTERN.search(self.state.article or ""))
+            is_numbered=bool(self.CLAUSE_PATTERN.search(text_clean))
+            if block.is_full_bold and block.is_uppercase and in_summary and not self.state.clause and block.max_font_size<12:
+                self.state.article=f"{self.state.article} {text_clean}"
+                return self.snapshot_state(), "", self.get_header_prefix()
+
+            is_intro_article=is_intro_article or (
+                block.is_full_bold and bool(self.SUMMARY_TITLE_PATTERN.search(text_clean))
+            )
+            is_intro_clause=is_intro_clause or (in_summary and block.is_full_bold and is_numbered)
+
             if is_intro_article:
                 self.state.article=text_clean
                 self.state.reset_below_article()
                 return self.snapshot_state(), "", self.get_header_prefix()
 
+            elif is_intro_clause and self.state.article and self.CALENDAR_PROGRAM_PATTERN.search(text_clean):
+                self.state.article=f"{self.state.article} - {text_clean}"
+                self.state.reset_below_article()
+                return self.snapshot_state(), "", self.get_header_prefix()
+
             elif is_intro_clause:
-                self.state.clause=text_clean
+                # "1. Kiến thức" chỉ có nghĩa khi đi cùng mục cha ("CHUẨN ĐẦU RA").
+                parent=re.sub(r"(^| - )\d+\. .*$","",self.state.clause or "") if is_numbered else ""
+                self.state.clause=f"{parent} - {text_clean}" if parent else text_clean
                 self.state.reset_below_clause()
                 return self.snapshot_state(), "", self.get_header_prefix()
             

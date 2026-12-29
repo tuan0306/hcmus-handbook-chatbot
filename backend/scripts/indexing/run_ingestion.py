@@ -61,12 +61,18 @@ MIN_CHUNK_CHARS = 700
 MAX_CHUNK_CHARS = 1000
 OVERLAP_CHARS = 120
 
-EXCLUDED_PAGES = {
-    44: "LOW_TEXT_QUALITY_REQUIRES_OCR",
-    50: "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR",
-    51: "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR",
-    52: "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR",
-}
+EXCLUDED_PAGES: dict[int, str] = {}
+
+# Trang là ảnh, sơ đồ hoặc hỏng phông chữ, được chép tay thành <số trang PDF>.md.
+# File kết thúc bằng dòng "# <đơn vị>" khi mục của nó không được lan sang trang sau.
+PAGE_TEXTS_DIR = PROJECT_ROOT / "data" / "raw" / "page_texts"
+
+
+def load_page_texts() -> dict[int, str]:
+    return {
+        int(path.stem): path.read_text(encoding="utf-8")
+        for path in sorted(PAGE_TEXTS_DIR.glob("*.md"))
+    }
 
 
 def write_chunks_jsonl(
@@ -161,6 +167,7 @@ def main():
         max_chunk_chars=chunking_config.max_chars,
         overlap_chars=chunking_config.overlap_chars,
         excluded_pages=EXCLUDED_PAGES,
+        page_texts=load_page_texts(),
     ) as pipeline:
         chunks = pipeline.run()
 

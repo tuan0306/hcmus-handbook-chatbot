@@ -40,6 +40,9 @@ class RichBlock:
         return f"<Block P.{self.page_num} | Y:{self.y0:.1f} | {bold_tag} | '{snippet}'>"
 
 class PDFParser:
+    # Chữ nhỏ hơn mức này là chữ ẩn còn sót của bản thiết kế, người đọc không thấy.
+    MIN_VISIBLE_FONT_SIZE=2.0
+
     def __init__(self,pdf_path):
         self.pdf_path=pdf_path
         self.doc=fitz.open(pdf_path)
@@ -132,11 +135,48 @@ class PDFParser:
 
         return False
 
+    @staticmethod
+    def _split_merged_block(block,x_mid):
+        # PyMuPDF đôi khi dính hai tiêu đề ngang hàng của hai cột, hoặc dính tiêu đề với thân bài, vào một block.
+        lines=[line for line in block.get("lines",[]) if any(span["text"].strip() for span in line["spans"])]
+        left=[line for line in lines if line["bbox"][2]<=x_mid+10]
+        right=[line for line in lines if line["bbox"][0]>=x_mid-10]
+        columns=[left,right] if left and right and len(left)+len(right)==len(lines) else [lines]
+
+        parts=[]
+        for column in columns:
+            heading_size=0
+            for line in column:
+                spans=[span for span in line["spans"] if span["text"].strip()]
+                if not all(span["flags"]&16 and span["size"]>=12 for span in spans):
+                    break
+                heading_size+=1
+            # Biểu tượng mạng xã hội ("f") cũng đậm và to nhưng không phải tiêu đề.
+            if sum(len(span["text"].strip()) for line in column[:heading_size] for span in line["spans"])<4:
+                heading_size=0
+            parts.extend(part for part in (column[:heading_size],column[heading_size:]) if part)
+
+        return [
+            {**block,"lines":part,"bbox":(
+                min(line["bbox"][0] for line in part),
+                min(line["bbox"][1] for line in part),
+                max(line["bbox"][2] for line in part),
+                max(line["bbox"][3] for line in part),
+            )}
+            for part in parts
+        ] if len(parts)>1 else [block]
+
     def extract_rich_blocks_from_page(self,page:fitz.Page,page_num,apply_column_sort=False):
         page_dict=page.get_text("dict")
         page_width=page.rect.width
         page_height=page.rect.height
         raw_blocks=page_dict.get("blocks",[])
+        if apply_column_sort:
+            raw_blocks=[
+                part
+                for block in raw_blocks
+                for part in self._split_merged_block(block,page_width/2)
+            ]
         extracted_blocks=[]
 
         for b in raw_blocks:
@@ -159,7 +199,7 @@ class PDFParser:
 
                 for s in spans:
                     span_text=s.get("text","")
-                    if not span_text:
+                    if not span_text or s.get("size",0.0)<self.MIN_VISIBLE_FONT_SIZE:
                         continue
 
                     font_size=round(s.get("size", 0.0), 1)
@@ -256,7 +296,7 @@ class PDFParser:
             return (block.x0 + block.x1) / 2.0
 
         def crosses_center(block: RichBlock):
-            return block.x0 < x_mid < block.x1
+            return block.x0 < x_mid - 5.0 and block.x1 > x_mid + 5.0
 
         def strongly_crosses_center(block: RichBlock):
             return (
@@ -276,6 +316,11 @@ class PDFParser:
                 block.y0 <= top_header_limit
                 and crosses_center(block)
                 and has_heading_style(block)
+                # Tiêu đề cột trái nằm phía trên thì khối này là mục con của nó.
+                and not any(
+                    other.y1 <= block.y0 and block_center_x(other) < x_mid and has_heading_style(other)
+                    for other in blocks
+                )
             )
 
         def is_full_width_divider(block: RichBlock):
@@ -339,7 +384,9 @@ class PDFParser:
             curr_max_y1=sorted_subband[0].y1
 
             for b in sorted_subband[1:]:
-                if b.y0<curr_max_y1-2.0:
+                # Dải chỉ có tiêu đề thì thuộc về nội dung bên dưới nó, không đứng riêng.
+                only_headings=all(c.is_full_bold for c in curr_band)
+                if only_headings or b.y0<curr_max_y1+6.0:
                     curr_band.append(b)
                     curr_max_y1=max(curr_max_y1,b.y1)
                 else:

@@ -11,16 +11,11 @@ import pytest
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 PROJECT_ROOT = BACKEND_DIR.parent
 PDF_PATH = PROJECT_ROOT / "data" / "raw" / "STSV2025_ONLINE.pdf"
-EXCLUDED_PAGES = {
-    44: "LOW_TEXT_QUALITY_REQUIRES_OCR",
-    50: "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR",
-    51: "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR",
-    52: "CORRUPTED_TEXT_EXTRACTION_REQUIRES_OCR",
-}
 
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from scripts.indexing.run_ingestion import EXCLUDED_PAGES, load_page_texts  # noqa: E402
 from src.ingestion.chunker import (  # noqa: E402
     DeterministicTextSplitter,
     IngestionPipeline,
@@ -39,7 +34,7 @@ def real_chunks():
     # Chạy pipeline thật đúng một lần để không nhân thời gian của test suite
     assert PDF_PATH.is_file(), f"Không tìm thấy PDF kiểm thử: {PDF_PATH}"
 
-    with IngestionPipeline(PDF_PATH, excluded_pages=EXCLUDED_PAGES) as pipeline:
+    with IngestionPipeline(PDF_PATH, excluded_pages=EXCLUDED_PAGES, page_texts=load_page_texts()) as pipeline:
         chunks = pipeline.run()
 
     assert chunks, "Pipeline PDF thật không sinh chunk"
@@ -310,9 +305,9 @@ def test_real_pdf_exact_baseline_distribution(real_chunks):
         for chunk in real_chunks
     )
 
-    assert len(real_chunks) == 823
-    assert counts == {"body": 756, "contact": 37, "table": 30}
-    assert sum(len(chunk.page_numbers) > 1 for chunk in real_chunks if not chunk.is_table and not chunk.is_contact_card) == 50
+    assert len(real_chunks) == 844
+    assert counts == {"body": 777, "contact": 37, "table": 30}
+    assert sum(len(chunk.page_numbers) > 1 for chunk in real_chunks if not chunk.is_table and not chunk.is_contact_card) == 45
     assert max(len(chunk.raw_content) for chunk in real_chunks if not chunk.is_table and not chunk.is_contact_card) == 999
 
 
@@ -482,6 +477,114 @@ def test_real_pdf_page_150_restores_header_without_losing_first_data_row(real_ch
     assert chunk.table_columns[1] == "Nội dung vi phạm"
     assert "| TT | Nội dung vi phạm |" in chunk.raw_content
     assert "của CSĐT" in chunk.raw_content
+
+
+def test_real_pdf_each_support_policy_keeps_its_own_title(real_chunks):
+    def support_level(title):
+        chunks=[chunk for chunk in real_chunks if chunk.doc_title==title]
+        assert [chunk.clause for chunk in chunks]==[None,"1.","2.","3."], title
+        return " ".join(chunks[2].raw_content.split())
+
+    assert "60% mức lương cơ sở" in support_level("CHÍNH SÁCH SINH VIÊN DÂN TỘC THIỂU SỐ")
+    assert "100% mức lương cơ sở" in support_level("CHÍNH SÁCH SINH VIÊN DÂN TỘC THIỂU SỐ RẤT ÍT NGƯỜI")
+    assert "80% mức lương cơ sở" in support_level("CHÍNH SÁCH SINH VIÊN KHUYẾT TẬT")
+    general=[chunk for chunk in real_chunks if chunk.doc_title=="THÔNG TIN TRỢ CẤP XÃ HỘI"]
+    assert [chunk.clause for chunk in general]==["1.","2.","3."]
+    assert not any("CHÍNH SÁCH SINH VIÊN" in chunk.raw_content for chunk in real_chunks)
+
+
+def test_real_pdf_two_calendars_are_distinguishable(real_chunks):
+    midterms={
+        chunk.article.rsplit(" - ",1)[-1]: chunk.raw_content
+        for chunk in real_chunks
+        if "KẾ HOẠCH NĂM HỌC" in (chunk.article or "") and chunk.clause=="HỌC KỲ 1"
+    }
+    assert "24/11 - 30/11/2025: THI GIỮA HK1" in midterms["CHƯƠNG TRÌNH CHUẨN"]
+    assert "10/11 - 16/11/2025: THI GIỮA HK1" in midterms["CHƯƠNG TRÌNH ĐỀ ÁN"]
+    calendar=[chunk for chunk in real_chunks if "KẾ HOẠCH NĂM HỌC" in (chunk.article or "")]
+    assert len(calendar)==6 and all("CHƯƠNG TRÌNH" in chunk.header_prefix for chunk in calendar)
+
+
+def _pages(chunks, *pages):
+    return [chunk for chunk in chunks if set(chunk.page_numbers) & set(pages)]
+
+
+def test_page_text_replaces_an_unreadable_page():
+    class FakeParser:
+        doc = [object()]
+
+        def build_header_footer_blacklist(self):
+            pass
+
+    pipeline = IngestionPipeline(
+        "mock.pdf",
+        parser=FakeParser(),
+        page_texts={1: "# KHOA HÓA HỌC\n\n## CƠ HỘI DU HỌC\n\nĐoạn một\nvẫn đoạn một.\n\nĐoạn hai."},
+    )
+
+    (chunk,) = pipeline.run()
+
+    assert (chunk.article, chunk.clause, chunk.page_numbers) == ("KHOA HÓA HỌC", "CƠ HỘI DU HỌC", (1,))
+    assert chunk.raw_content == "Đoạn một vẫn đoạn một.\nĐoạn hai."
+
+
+def test_real_pdf_physics_outcomes_are_complete(real_chunks):
+    outcomes = {chunk.clause: chunk.raw_content for chunk in _pages(real_chunks, 50)}
+
+    assert {chunk.article for chunk in _pages(real_chunks, 50)} == {"KHOA VẬT LÝ - VẬT LÝ KỸ THUẬT"}
+    assert [clause.removeprefix("CHUẨN ĐẦU RA - ") for clause in outcomes] == [
+        "1. Kiến thức", "2. Kỹ năng mềm", "3. Thái độ", "4. Trách nhiệm nghề nghiệp",
+    ]
+    assert outcomes["CHUẨN ĐẦU RA - 1. Kiến thức"].startswith("- Vận dụng kiến thức cơ bản")
+    assert outcomes["CHUẨN ĐẦU RA - 2. Kỹ năng mềm"].startswith("- Có các kỹ năng nghề nghiệp")
+
+
+def test_real_pdf_environment_careers_continue_without_hidden_text(real_chunks):
+    careers = _pages(real_chunks, 44)
+
+    assert {chunk.article for chunk in careers} == {"KHOA MÔI TRƯỜNG"}
+    assert "MEXT (Nhật Bản)" in "\n".join(chunk.raw_content for chunk in careers)
+    assert not any("Thẻ Thư viện" in chunk.raw_content for chunk in careers)
+
+
+def test_real_pdf_language_rules_are_not_filed_under_physics(real_chunks):
+    rules = [chunk for chunk in _pages(real_chunks, 54, 55, 56) if not chunk.is_table]
+
+    assert {chunk.article for chunk in rules} == {
+        "TÓM TẮT QUY ĐỊNH VỀ CHUẨN TRÌNH ĐỘ NGOẠI NGỮ VÀ TỔ CHỨC HỌC NGOẠI NGỮ DÀNH CHO SINH VIÊN ĐẠI HỌC HỆ CHÍNH QUY"
+    }
+    assert [clause[:2] for clause in dict.fromkeys(chunk.clause for chunk in rules)] == ["1.", "2.", "3.", "4.", "5.", "6."]
+
+
+@pytest.mark.parametrize(
+    ("snippet", "article"),
+    [
+        ("HỆ THỐNG MỤC LỤC", "THƯ VIỆN"),
+        ("CÔNG NGHỆ GIÁO DỤC: Ngành", "KHOA KHOA HỌC LIÊN NGÀNH"),
+        ("Đại học Roskilde", "KHOA HÓA HỌC"),
+        ("PINACO", "KHOA HÓA HỌC"),
+        ("doantn@hcmus.edu.vn", "ĐOÀN TNCS HỒ CHÍ MINH TRƯỜNG ĐẠI HỌC KHOA HỌC TỰ NHIÊN, ĐHQG-HCM"),
+        ("hoisinhvien@hcmus.edu.vn", "HỘI SINH VIÊN VIỆT NAM TRƯỜNG ĐẠI HỌC KHOA HỌC TỰ NHIÊN, ĐHQG-HCM"),
+        ("Luyện thi chứng chỉ quốc gia: VSTEP", "TRUNG TÂM NGOẠI NGỮ VÀ BỒI DƯỠNG VĂN HÓA"),
+    ],
+)
+def test_real_pdf_content_is_filed_under_its_own_unit(real_chunks, snippet, article):
+    assert {chunk.article for chunk in real_chunks if snippet in chunk.raw_content} == {article}
+
+
+def test_real_pdf_it_majors_keep_their_specialisations(real_chunks):
+    (majors,) = _pages(real_chunks, 19)
+
+    assert majors.clause == "CÁC NGÀNH/CHUYÊN NGÀNH ĐÀO TẠO BẬC ĐẠI HỌC"
+    assert "Kỹ thuật phần mềm" in majors.raw_content
+    assert {chunk.clause for chunk in _pages(real_chunks, 21)} == {None}
+
+
+def test_real_pdf_geology_contact_is_not_mixed_with_outcomes(real_chunks):
+    (contact,) = [chunk for chunk in _pages(real_chunks, 23) if "khoadiachat@hcmus.edu.vn" in chunk.raw_content]
+
+    assert contact.is_contact_card
+    assert "(028) 38 355 271" in contact.raw_content and "ngttgiang@hcmus.edu.vn" in contact.raw_content
 
 
 def test_real_pdf_zone_boundary_is_not_mixed_inside_body(real_chunks):
