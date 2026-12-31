@@ -1,0 +1,50 @@
+# Chạy: docker compose up -d --build, rồi mở http://localhost:8501
+#
+# Lúc build: data/processed/ được chép vào image backend (tạo bằng backend/scripts/indexing/run_ingestion.py).
+# Lúc chạy: API key lấy từ backend/.env, khóa Firestore từ backend/secrets/; cả hai không nằm trong image.
+# Chỉ có hai container: Qdrant, Firestore và embedding (Modal) là dịch vụ cloud, backend gọi qua mạng.
+#
+# Azure Container Apps dùng lại đúng hai image này, đặt chung một app để gọi nhau qua localhost:
+# - Ingress HTTPS trỏ vào cổng 8501, min = max = 1 replica (hạn mức và khóa hội thoại nằm trong bộ nhớ tiến trình).
+# - frontend: không đặt BACKEND_URL; FORWARDED_ALLOW_IPS là dải mạng của proxy Azure, đừng đặt "*" vì khi đó
+#   người dùng tự giả được IP. backend: APP_ENV=production, không đặt FORWARDED_ALLOW_IPS.
+# - API key là secret; khóa Firestore là secret mount thành /app/backend/secrets/hcmus-handbook-chatbot.json.
+name: hcmus-handbook-chatbot
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: backend/.env
+    environment:
+      APP_ENV: production
+      # Tin IP người dùng do frontend chuyển tới; thiếu thì mọi người chung một hạn mức câu hỏi.
+      FORWARDED_ALLOW_IPS: &subnet 172.28.0.0/24
+    volumes:
+      - ./backend/secrets:/app/backend/secrets:ro
+    # Không mở cổng ra ngoài: chỉ frontend gọi API.
+    mem_limit: 1g
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://backend:8000
+      # Để nhận đúng IP người dùng khi có reverse proxy HTTPS chạy trên máy chủ này.
+      FORWARDED_ALLOW_IPS: *subnet
+    # Chỉ mở trên máy này: cookie phiên là Secure nên truy cập từ máy khác phải qua reverse proxy HTTPS.
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 512m
+    restart: unless-stopped
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24

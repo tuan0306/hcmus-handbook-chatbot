@@ -1,6 +1,7 @@
 """Khởi tạo ChatPipeline từ config.yaml, dùng chung cho CLI và API."""
 
 import os
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Dict
 
@@ -52,6 +53,9 @@ def build_query_embedding(spec: EmbeddingModelSpec) -> SentenceTransformerEmbedd
     """Dùng dịch vụ trên Modal nếu có EMBEDDING_API_URL, ngược lại nạp model 2,3 GB ngay trên máy."""
     url = os.environ.get("EMBEDDING_API_URL")
     if not url:
+        # Image Docker không có thư viện này; báo ngay lúc khởi động thay vì hỏng ở câu hỏi đầu tiên.
+        if find_spec("sentence_transformers") is None:
+            raise RuntimeError("Thiếu EMBEDDING_API_URL, và máy này không cài sentence-transformers để tự nạp model.")
         return SentenceTransformerEmbeddingAdapter(spec=spec)
     model = RemoteEmbeddingModel(
         spec=spec, url=url, key=os.environ["EMBEDDING_API_KEY"], secret=os.environ["EMBEDDING_API_SECRET"]

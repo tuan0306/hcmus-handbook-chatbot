@@ -1,0 +1,11 @@
+# Build context của backend là gốc repo (cần cả backend/ lẫn data/). Chặn hết rồi mở từng thứ image cần,
+# để .env, secrets/ và venv/ không bao giờ lọt vào image.
+*
+!backend/requirements.txt
+!backend/main.py
+!backend/config.yaml
+!backend/src
+!backend/scripts/cleanup_expired.py
+!data/processed/processed_chunks.jsonl
+!data/processed/ingestion_manifest.json
+**/__pycache__
