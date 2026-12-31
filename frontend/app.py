@@ -4,8 +4,15 @@ Chỉ chạy một worker: phiên Streamlit và mã trao cookie nằm trong bộ
 """
 
 import streamlit as st
+from starlette.middleware import Middleware
 
 from src import session_cookie
+from src.security_headers import SecurityHeadersMiddleware
 from src.ui.main import main, show_unexpected_error
 
-app = st.App(main, routes=[session_cookie.route], on_script_error=show_unexpected_error)
+app = st.App(
+    main,
+    routes=[session_cookie.route],
+    middleware=[Middleware(SecurityHeadersMiddleware)],
+    on_script_error=show_unexpected_error,
+)

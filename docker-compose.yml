@@ -4,11 +4,7 @@
 # Lúc chạy: API key lấy từ backend/.env, khóa Firestore từ backend/secrets/; cả hai không nằm trong image.
 # Chỉ có hai container: Qdrant, Firestore và embedding (Modal) là dịch vụ cloud, backend gọi qua mạng.
 #
-# Azure Container Apps dùng lại đúng hai image này, đặt chung một app để gọi nhau qua localhost:
-# - Ingress HTTPS trỏ vào cổng 8501, min = max = 1 replica (hạn mức và khóa hội thoại nằm trong bộ nhớ tiến trình).
-# - frontend: không đặt BACKEND_URL; FORWARDED_ALLOW_IPS là dải mạng của proxy Azure, đừng đặt "*" vì khi đó
-#   người dùng tự giả được IP. backend: APP_ENV=production, không đặt FORWARDED_ALLOW_IPS.
-# - API key là secret; khóa Firestore là secret mount thành /app/backend/secrets/hcmus-handbook-chatbot.json.
+# Azure Container Apps chạy đúng hai image này, xem infra/main.bicep.
 name: hcmus-handbook-chatbot
 
 services:
