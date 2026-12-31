@@ -1,14 +1,20 @@
 """Gọi model embedding chạy trên Modal (xem deploy/modal_embedding.py)."""
 
+import logging
+import threading
 from typing import Any, Optional, Sequence
 
 import httpx
 import numpy as np
 
-from .embeddings import EmbeddingModelSpec, EmbeddingValidationError, FloatMatrix
+from .embeddings import EmbeddingModelSpec, EmbeddingValidationError, FloatMatrix, SentenceTransformerEmbeddingAdapter
+
+logger = logging.getLogger(__name__)
 
 # Đủ cho một lần khởi động nguội, và thấp hơn mốc 150 giây mà Modal chuyển sang trả redirect.
 TIMEOUT_SECONDS = 120.0
+# Phải ngắn hơn scaledown_window (300 giây) trong deploy/modal_embedding.py.
+KEEP_WARM_INTERVAL_SECONDS = 240.0
 
 
 class RemoteEmbeddingModel:
@@ -42,3 +48,25 @@ class RemoteEmbeddingModel:
         if body["truncated_text_count"]:
             raise EmbeddingValidationError("Câu hỏi quá dài so với giới hạn của model embedding.")
         return np.asarray(body["vectors"], dtype=np.float32)
+
+
+def keep_warm(
+    embedding: SentenceTransformerEmbeddingAdapter,
+    interval_seconds: float = KEEP_WARM_INTERVAL_SECONDS,
+    stop: Optional[threading.Event] = None,
+) -> threading.Thread:
+    """Gọi thử ngay rồi lặp lại đều đặn, để câu hỏi của người dùng không gặp lúc Modal khởi động nguội."""
+    stop = stop or threading.Event()
+
+    def run() -> None:
+        while True:
+            try:
+                embedding.encode_queries(["giữ ấm"])
+            except Exception as exc:
+                logger.warning("Không giữ ấm được dịch vụ embedding: %s", type(exc).__name__)
+            if stop.wait(interval_seconds):
+                return
+
+    thread = threading.Thread(target=run, name="keep-embedding-warm", daemon=True)
+    thread.start()
+    return thread

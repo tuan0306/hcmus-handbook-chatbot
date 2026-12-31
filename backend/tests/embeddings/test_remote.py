@@ -1,4 +1,5 @@
 import json
+import threading
 
 import httpx
 import numpy as np
@@ -7,7 +8,7 @@ import pytest
 from src.application.bootstrap import build_query_embedding
 from src.embeddings.embeddings import EmbeddingEncodingError, SentenceTransformerEmbeddingAdapter
 from src.embeddings.locked_spec import locked_embedding_spec
-from src.embeddings.remote import RemoteEmbeddingModel
+from src.embeddings.remote import RemoteEmbeddingModel, keep_warm
 
 SPEC = locked_embedding_spec()
 VECTOR = np.eye(1, 1024, dtype=np.float32)[0].tolist()
@@ -74,3 +75,21 @@ def test_bootstrap_uses_local_model_only_when_url_is_not_set(monkeypatch):
     monkeypatch.setenv("EMBEDDING_API_KEY", "wk-1")
     monkeypatch.setenv("EMBEDDING_API_SECRET", "ws-1")
     assert isinstance(build_query_embedding(SPEC)._model, RemoteEmbeddingModel)
+
+
+def test_keep_warm_calls_repeatedly_and_survives_errors():
+    calls, called_three_times = [], threading.Event()
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) >= 3:
+            called_three_times.set()
+        return httpx.Response(500) if len(calls) == 1 else _reply()(request)
+
+    stop = threading.Event()
+    thread = keep_warm(_adapter(handler), interval_seconds=0.01, stop=stop)
+
+    assert called_three_times.wait(5)
+    stop.set()
+    thread.join(5)
+    assert not thread.is_alive()

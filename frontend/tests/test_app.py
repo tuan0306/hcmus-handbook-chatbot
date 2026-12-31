@@ -101,3 +101,14 @@ def test_cookie_needs_a_valid_unexpired_code(browser, monkeypatch):
     assert browser.post("/session/cookie").status_code == 404
     assert browser.get("/session/cookie", headers={session_cookie.CODE_HEADER: code}).status_code == 405
     assert browser.post("/session/cookie", headers={session_cookie.CODE_HEADER: expired}).status_code == 404
+
+
+def test_every_page_carries_security_headers():
+    from app import app
+
+    headers = TestClient(app).get("/_stcore/health").headers
+
+    assert headers["content-security-policy"] == "frame-ancestors 'none'"
+    assert headers["x-content-type-options"] == "nosniff"
+    assert headers["referrer-policy"] == "same-origin"
+    assert headers["strict-transport-security"] == "max-age=31536000"

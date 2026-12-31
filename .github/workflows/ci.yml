@@ -1,5 +1,5 @@
 # Pull request: chạy test và build thử hai image.
-# Lên main: làm như trên rồi đẩy image lên ghcr.io với tag là mã commit và latest.
+# Lên main: làm như trên, đẩy image lên ghcr.io với tag là mã commit và latest, rồi cập nhật web trên Azure.
 name: CI/CD
 
 on:
@@ -104,3 +104,51 @@ jobs:
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push --all-tags "$IMAGE-backend"
           docker push --all-tags "$IMAGE-frontend"
+
+  # Chỉ đổi image. Sửa cấu hình, tài nguyên hay khóa thì chạy lại infra/main.bicep bằng tay.
+  deploy:
+    if: github.event_name == 'push'
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      id-token: write
+    env:
+      GROUP: https://management.azure.com/subscriptions/${{ secrets.AZURE_SUBSCRIPTION_ID }}/resourceGroups/hcmus-chatbot-rg/providers/Microsoft.App
+      API: api-version=2026-07-01
+    defaults:
+      run:
+        shell: bash  # Bật pipefail: đọc cấu hình hỏng thì dừng, không gửi bản vá rỗng.
+    steps:
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Đổi cả hai container trong một lần để chỉ sinh một revision, và frontend luôn đi cùng phiên bản backend.
+      - name: Đổi image
+        run: |
+          for resource in containerApps/hcmus-chatbot jobs/hcmus-chatbot-cleanup; do
+            az rest --url "$GROUP/$resource?$API" |
+              jq '{properties: {template: .properties.template}}
+                | .properties.template.containers[].image |= sub(":[^:/]+$"; ":" + env.GITHUB_SHA)' > patch.json
+            az rest --method patch --url "$GROUP/$resource?$API" --body @patch.json --output none
+          done
+
+      # Bản mới không khởi động được thì Azure giữ bản cũ chạy tiếp, còn bước này báo lỗi.
+      - name: Chờ bản mới sẵn sàng
+        run: |
+          for _ in $(seq 60); do
+            az rest --url "$GROUP/containerApps/hcmus-chatbot?$API" > app.json
+            if jq -e '.properties | .provisioningState == "Succeeded" and .latestRevisionName == .latestReadyRevisionName
+                and all(.template.containers[]; .image | endswith(env.GITHUB_SHA))' app.json > /dev/null; then
+              url="https://$(jq -r .properties.configuration.ingress.fqdn app.json)"
+              curl --fail --silent --show-error --retry 20 --retry-delay 5 --retry-all-errors "$url/_stcore/health"
+              echo "Đã cập nhật: $url"
+              exit 0
+            fi
+            sleep 10
+          done
+          jq '.properties | {provisioningState, latestRevisionName, latestReadyRevisionName}' app.json
+          exit 1
