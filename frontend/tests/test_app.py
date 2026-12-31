@@ -5,7 +5,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 from streamlit.testing.v1 import AppTest
 
-from src import session_cookie
+from src import idle, session_cookie
 
 SCRIPT = "from src.ui.main import main\nmain()"
 
@@ -112,3 +112,14 @@ def test_every_page_carries_security_headers():
     assert headers["x-content-type-options"] == "nosniff"
     assert headers["referrer-policy"] == "same-origin"
     assert headers["strict-transport-security"] == "max-age=31536000"
+
+
+def test_idle_tab_moves_to_a_page_without_websocket(page):
+    from app import app
+
+    scripts = [html.proto.body for html in page().get("html")]
+    assert any(f"location.replace('{idle.PATH}'" in script for script in scripts)
+
+    paused = TestClient(app).get(idle.PATH, params={"c": "<script>alert(1)</script>"})
+    assert paused.status_code == 200 and "Tiếp tục" in paused.text
+    assert "alert(1)" not in paused.text

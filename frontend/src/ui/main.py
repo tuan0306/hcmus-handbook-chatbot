@@ -1,6 +1,6 @@
 import streamlit as st
 
-from .. import session_cookie
+from .. import idle, session_cookie
 from ..api_client import BackendClient
 from ..chat_session import ChatSession
 from ..config import COOKIE_NAME
@@ -23,6 +23,7 @@ def main() -> None:
     _sync_url(chat)
     render_sidebar(chat)
     _hand_cookie_to_browser(chat.client)
+    idle.watch()
     render_chat(chat)
 
 
