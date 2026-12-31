@@ -59,7 +59,13 @@ def test_bad_reply_is_rejected_without_leaking_secret(handler, message):
 def test_bootstrap_uses_local_model_only_when_url_is_not_set(monkeypatch):
     for name in ("EMBEDDING_API_URL", "EMBEDDING_API_KEY", "EMBEDDING_API_SECRET"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("src.application.bootstrap.find_spec", lambda name: object())
     assert build_query_embedding(SPEC)._model is None
+
+    # Image Docker: không có thư viện để tự nạp model thì phải báo lỗi ngay lúc khởi động.
+    monkeypatch.setattr("src.application.bootstrap.find_spec", lambda name: None)
+    with pytest.raises(RuntimeError, match="EMBEDDING_API_URL"):
+        build_query_embedding(SPEC)
 
     monkeypatch.setenv("EMBEDDING_API_URL", "https://embed.test")
     with pytest.raises(KeyError, match="EMBEDDING_API_KEY"):
