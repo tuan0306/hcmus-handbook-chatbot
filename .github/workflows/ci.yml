@@ -1,11 +1,14 @@
 # Pull request: chạy test và build thử hai image.
 # Lên main: làm như trên, đẩy image lên ghcr.io với tag là mã commit và latest, rồi cập nhật web trên Azure.
+# Chỉ sửa README hoặc docs/ thì bỏ qua tất cả. Đừng thêm **.md: data/raw/page_texts/*.md là nội dung kho dữ liệu.
 name: CI/CD
 
 on:
   pull_request:
+    paths-ignore: [README.md, docs/**]
   push:
     branches: [main]
+    paths-ignore: [README.md, docs/**]
   workflow_dispatch:
 
 permissions:

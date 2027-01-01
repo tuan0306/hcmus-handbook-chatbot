@@ -22,6 +22,6 @@
   "sampling": "Đoạn nguồn bốc ngẫu nhiên (seed 20270101) theo 10 phần của sổ tay, loại mọi đoạn đã dùng trong retrieval_gold. Đoạn không hỏi được (căn cứ ban hành, tiêu đề, mảnh câu) thay bằng đoạn kế trong danh sách hoặc quy định liền kề trên cùng trang. Bảng, câu nối tiếp và các nhóm không có đáp án được thêm có chủ đích.",
   "reference_source": "Đáp án chép từ văn bản gốc của PDF, không lấy từ processed_chunks.jsonl; trang là số trang PDF.",
   "author": "Claude",
-  "review_status": "not_reviewed_by_a_person",
+  "review_status": "20_of_131_reviewed_by_a_person",
   "rule": "Tập kiểm tra độc lập: không dùng để chỉnh prompt hay tham số. Sửa hệ thống theo một câu thì câu đó không còn độc lập."
 }
