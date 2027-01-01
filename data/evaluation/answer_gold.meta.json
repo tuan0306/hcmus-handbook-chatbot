@@ -1,0 +1,27 @@
+{
+  "name": "answer_gold",
+  "version": "1.0.0",
+  "created_at": "2027-01-01",
+  "size": 131,
+  "source_sha256": "9481c8545f68025800d4b3f4e173752b9731ce451b1c98a42a2cd4e748ba2a28",
+  "categories": {
+    "adversarial": 2,
+    "ambiguous": 3,
+    "contact": 7,
+    "false_premise": 4,
+    "follow_up": 6,
+    "general": 4,
+    "intro": 13,
+    "list": 14,
+    "not_in_handbook": 10,
+    "regulation": 48,
+    "schedule": 1,
+    "support": 7,
+    "table": 12
+  },
+  "sampling": "Đoạn nguồn bốc ngẫu nhiên (seed 20270101) theo 10 phần của sổ tay, loại mọi đoạn đã dùng trong retrieval_gold. Đoạn không hỏi được (căn cứ ban hành, tiêu đề, mảnh câu) thay bằng đoạn kế trong danh sách hoặc quy định liền kề trên cùng trang. Bảng, câu nối tiếp và các nhóm không có đáp án được thêm có chủ đích.",
+  "reference_source": "Đáp án chép từ văn bản gốc của PDF, không lấy từ processed_chunks.jsonl; trang là số trang PDF.",
+  "author": "Claude",
+  "review_status": "not_reviewed_by_a_person",
+  "rule": "Tập kiểm tra độc lập: không dùng để chỉnh prompt hay tham số. Sửa hệ thống theo một câu thì câu đó không còn độc lập."
+}
