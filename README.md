@@ -149,38 +149,41 @@ The script saves every reply and grades it by looking for the key facts. This au
 <summary><b>Project structure</b></summary>
 
 ```text
-backend/
-  main.py               API entry point
-  config.yaml           every tunable setting
-  src/
-    api/                FastAPI app, routers, sessions, rate limit
-    application/        the chat pipeline and its wiring
-    query_understanding/  rewrite and intent classification
-    retrieval/          dense, sparse, hybrid, reranking
-    context/            list expansion and numbered blocks
-    generation/         prompts and answer generation
-    conversation/       sessions, history, repositories
-    database/           Firestore and Qdrant clients
-    embeddings/         locked model, local and remote
-    ingestion/          PDF to chunks
-    llm/                Groq client and key rotation
-  scripts/
-    indexing/           build the corpus and the Qdrant index
-    evaluation/         benchmarks and gold-set tools
-    cleanup_expired.py  daily deletion of expired sessions
-    run_chatbot.py      command-line demo
-  deploy/               Modal embedding service
-  tests/
-frontend/
-  app.py                ASGI entry point
-  src/                  API client, chat session, cookie handoff, UI
-  tests/
-data/
-  raw/                  handbook PDF and hand-transcribed pages
-  evaluation/           gold question sets
-  processed/            generated, not in git
-infra/main.bicep        all Azure resources
-docker-compose.yml
+hcmus-handbook-chatbot/
+├── backend/
+│   ├── main.py                   # API entry point
+│   ├── config.yaml               # every tunable setting
+│   ├── src/
+│   │   ├── api/                  # FastAPI app, routers, sessions, rate limit
+│   │   ├── application/          # the chat pipeline and its wiring
+│   │   ├── query_understanding/  # rewrite and intent classification
+│   │   ├── retrieval/            # dense, sparse, hybrid, reranking
+│   │   ├── context/              # list expansion and numbered blocks
+│   │   ├── generation/           # prompts and answer generation
+│   │   ├── conversation/         # sessions, history, repositories
+│   │   ├── database/             # Firestore and Qdrant clients
+│   │   ├── embeddings/           # locked model, local and remote
+│   │   ├── ingestion/            # PDF to chunks
+│   │   └── llm/                  # Groq client and key rotation
+│   ├── scripts/
+│   │   ├── indexing/             # build the corpus and the Qdrant index
+│   │   ├── evaluation/           # benchmarks and gold-set tools
+│   │   ├── cleanup_expired.py    # daily deletion of expired sessions
+│   │   └── run_chatbot.py        # command-line demo
+│   ├── deploy/                   # Modal embedding service
+│   └── tests/
+├── frontend/
+│   ├── app.py                    # ASGI entry point
+│   ├── src/                      # API client, chat session, cookie handoff, UI
+│   └── tests/
+├── data/
+│   ├── raw/                      # handbook PDF and hand-transcribed pages
+│   ├── evaluation/               # gold question sets
+│   └── processed/                # generated, not in git
+├── docs/images/                  # README screenshots
+├── infra/main.bicep              # all Azure resources
+├── .github/workflows/ci.yml      # tests, images and deployment
+└── docker-compose.yml            # run both services locally
 ```
 
 Comments, docstrings and prompts are in Vietnamese.
