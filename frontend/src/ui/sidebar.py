@@ -26,6 +26,13 @@ def _render_conversation(chat: ChatSession, conversation: dict) -> None:
         on_click=chat.open,
         args=(conversation_id,),
     )
-    with delete_column.popover("", icon=":material/delete:", type="tertiary", help="Xóa cuộc trò chuyện"):
+    # Thiếu key thì xóa xong, trạng thái đang mở dính sang hội thoại kế tiếp và phải bấm thùng rác hai lần.
+    with delete_column.popover(
+        "",
+        key=f"confirm-{conversation_id}",
+        icon=":material/delete:",
+        type="tertiary",
+        help="Xóa cuộc trò chuyện",
+    ):
         st.write("Xóa vĩnh viễn cuộc trò chuyện này?")
         st.button("Xóa", key=f"delete-{conversation_id}", type="primary", on_click=chat.delete, args=(conversation_id,))

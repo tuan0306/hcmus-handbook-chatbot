@@ -90,7 +90,7 @@ def test_cookie_params_follow_config(service):
     session = service.create_session()
 
     assert service.cookie_params(session) == {
-        "key": "hcmus_session",
+        "key": "__Host-hcmus_session",
         "value": session.session_id,
         "max_age": 30 * 24 * 60 * 60,
         "path": "/",

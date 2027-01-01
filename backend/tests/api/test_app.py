@@ -23,7 +23,7 @@ from src.generation.generator import AnswerGenerator
 from src.generation.schemas import GenerationResult
 from src.query_understanding.schemas import QueryUnderstandingResult
 
-COOKIE = "hcmus_session"
+COOKIE = "__Host-hcmus_session"
 
 
 def _generation(answer="Câu trả lời", status="success"):
