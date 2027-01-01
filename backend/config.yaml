@@ -61,7 +61,9 @@ conversation:
   storage_backend: "firestore"
   retention_days: 30
   cleanup_batch_size: 200
-  cookie_name: "hcmus_session"
+  # Tiền tố __Host- buộc trình duyệt từ chối cookie do tên miền khác cài. Các app Azure cùng vùng chung tên miền
+  # cha, nên thiếu nó thì app lạ gài được phiên của họ cho người dùng của mình.
+  cookie_name: "__Host-hcmus_session"
   # Chrome và Firefox vẫn nhận cookie Secure trên http://localhost; Safari thì không.
   cookie_secure: true
   cookie_httponly: true

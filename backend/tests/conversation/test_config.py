@@ -29,7 +29,7 @@ def test_conversation_config_from_canonical_yaml():
     assert cfg.storage_backend == "firestore"
     assert cfg.retention_days == 30
     assert cfg.cleanup_batch_size == 200
-    assert cfg.cookie_name == "hcmus_session"
+    assert cfg.cookie_name == "__Host-hcmus_session"
     assert cfg.cookie_secure is True
     assert cfg.cookie_httponly is True
     assert cfg.cookie_samesite == "lax"
@@ -128,3 +128,11 @@ def test_conversation_config_from_yaml_errors():
         tmp_path.write_text("conversation: 'not-a-dict'\n", encoding="utf-8")
         with pytest.raises(TypeError, match="dictionary"):
             ConversationConfig.from_yaml(tmp_path)
+
+
+def test_session_cookie_cannot_be_planted_by_another_site():
+    """Trình duyệt chỉ chấp nhận tiền tố __Host- khi cookie do đúng tên miền này cài, qua HTTPS và với path "/"."""
+    cfg = ConversationConfig.from_yaml()
+
+    assert cfg.cookie_name.startswith("__Host-")
+    assert cfg.cookie_secure and cfg.cookie_path == "/"

@@ -123,3 +123,13 @@ def test_idle_tab_moves_to_a_page_without_websocket(page):
     paused = TestClient(app).get(idle.PATH, params={"c": "<script>alert(1)</script>"})
     assert paused.status_code == 200 and "Tiếp tục" in paused.text
     assert "alert(1)" not in paused.text
+
+
+def test_each_delete_popover_has_its_own_identity(page):
+    app = page()
+    for question in ("Câu một", "Câu hai"):
+        app.button(key="new").click().run()
+        app.chat_input[0].set_value(question).run()
+
+    ids = [popover.proto.id for popover in app.sidebar.get("popover")]
+    assert len(ids) == 2 and all(ids) and ids[0] != ids[1]
