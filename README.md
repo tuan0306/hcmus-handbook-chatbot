@@ -121,7 +121,7 @@ Types with few questions only show where to look. Their percentages are not reli
 **How to read these numbers**
 
 - The 131 questions were sampled across the handbook, avoid the passages used to tune search, and have reference answers copied from the PDF.
-- Claude wrote the questions and the reference answers, and graded each reply against them. A reply that is only partly right counts as wrong. No person has reviewed the set yet.
+- Claude wrote the questions and the reference answers, and graded each reply against them. A reply that is only partly right counts as wrong. A person has looked through 20 of the 131 graded replies, including all 10 wrong ones.
 - The search questions were also used to tune search, so those two rows are optimistic.
 
 To run it again from `backend\`, which takes about 30 minutes and about 130 requests per model (a free Groq account allows 100 a day; the script resumes where it stopped):
@@ -345,9 +345,9 @@ flowchart LR
 ```
 
 > [!IMPORTANT]
-> A push to `main` deploys to production.
+> A push to `main` deploys to production, unless it only changes `README.md` or `docs/`.
 
-- Every pull request runs both test suites and builds both images. GitHub signs in to Azure with OpenID Connect, so no Azure password is stored.
+- A pull request that touches anything else runs both test suites and builds both images. GitHub signs in to Azure with OpenID Connect, so no Azure password is stored.
 - [`infra/main.bicep`](infra/main.bicep) describes the container app, the cleanup job, a budget alert and the GitHub identity. CI only replaces the images. To change configuration or secrets, deploy the Bicep file by hand:
 
   ```powershell
